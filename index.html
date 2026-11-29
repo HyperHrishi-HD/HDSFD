@@ -841,7 +841,9 @@
       position: fixed; left: 0; bottom: 0;
       width: 320px; height: 180px;
       overflow: hidden; border: 0;
-      opacity: 0.001;
+      /* Truly invisible: opacity 0 still renders and plays the iframe, unlike
+         display:none or visibility:hidden. */
+      opacity: 0;
       pointer-events: none;
       z-index: 0;
       contain: strict;
