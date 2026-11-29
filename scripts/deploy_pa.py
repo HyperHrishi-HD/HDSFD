@@ -13,8 +13,8 @@ import time
 
 import requests
 
-USER = os.environ.get("PA_USERNAME", "HDSFD")
-DOMAIN = os.environ.get("PA_DOMAIN", "HDSFD.pythonanywhere.com")
+USER = os.environ.get("PA_USERNAME") or "HDSFD"
+DOMAIN = os.environ.get("PA_DOMAIN") or "HDSFD.pythonanywhere.com"
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REMOTE_DIR = f"/home/{USER}/HDSFD"
 API = f"https://www.pythonanywhere.com/api/v0/user/{USER}"

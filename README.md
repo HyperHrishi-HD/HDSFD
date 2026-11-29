@@ -126,6 +126,17 @@ Environment variables are also supported:
 
 Real credentials, the SQLite database, the relay config and local logs are gitignored. Never commit them.
 
+### Deployment and live checks
+
+Repository workflows are manual unless noted:
+
+- **CI** (`.github/workflows/ci.yml`) runs on every push and pull request: compile check plus the School Connect regression tests.
+- **Deploy to PythonAnywhere** (`deploy-pa.yml`) uploads the runtime files through `scripts/deploy_pa.py` and reloads the webapp. It needs the `PA_API_TOKEN` repository secret; `PA_USERNAME` is optional when the account is not `HDSFD`.
+- **Live API test** (`live-api-test.yml`) exercises the deployed API, including a backend reload to prove the rate limit is persistent. It needs `PA_API_TOKEN` and `PA_USERNAME`.
+- **Live browser test** (`live-browser-test.yml`) runs the desktop/mobile and music suites in Chromium. It needs no credentials. Its `mode=baseline` input records the pre-change glass signatures used by the deeper desktop check; a normal run compares against `tests/fixtures/glass_baseline.json`.
+
+Run the deploy workflow first, then both live suites. The API suite compares the hashes returned by `/api/build` with the checked-out files, so a stale upload fails loudly instead of passing silently.
+
 ### Deploying your own relay
 
 The `relay/` directory contains a Cloudflare Worker that resolves audio and proxies streams. See `relay/wrangler.toml`, deploy it to your own Cloudflare account, then point `music_relay.json` at it. The relay is optional; without it, guest playback and the official embed fallback still work.
