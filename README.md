@@ -72,7 +72,14 @@ Access the local server at `http://localhost:5050/`.
 The app runs without any credentials; Google Drive/Tasks/Calendar and the shared AI pool stay disabled until you supply them. Music recommendations are keyless.
 
 - `google_credentials.json` — OAuth client for Google sign-in, Drive backup, Tasks and Calendar.
-- `secrets_config.json` — `{"gemini_api_keys": ["..."]}` for the shared AI pool (or `GEMINI_API_KEY`).
+- `secrets_config.json` — `{"gemini_api_keys": ["..."]}` for the shared AI pool.
+- Copy the shipped examples before adding real values: `google_credentials.json.example`,
+  `secrets_config.json.example`, and (optional) `music_relay.json.example`. The real files are
+  gitignored, so credentials never reach GitHub.
+- `.env` (untracked) — optional `GEMINI_API_KEY` or `GEMINI_API_KEYS` (comma-separated shared
+  pool). The default assistant uses Google AI Studio only; when every key is exhausted the
+  browser falls back to a cached on-device WebLLM model. The app reads `.env` at startup, so
+  keys survive a restart without a shell export.
 - `music_relay.json` — `{"relay_base": "https://<your-relay>"}` (or `HDSFD_MUSIC_RELAY`). Music
   playback runs in the browser against the relay in `relay/` (a Cloudflare Worker); see
   `relay/wrangler.toml` for deploying your own. Without it, search still works and play falls

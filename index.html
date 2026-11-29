@@ -3903,6 +3903,7 @@
                 </div>
 
                 <div class="flex items-center gap-1 sm:gap-1.5 overflow-x-hidden">
+                  <button id="ai-pro-mode-toggle" type="button" onclick="toggleAIProMode()" aria-pressed="false" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 hover:text-amber-300 hover:border-amber-400/50 transition-all active:scale-95" title="Pro Cloud Mode is off: use the shared 10-key Google AI pool, then on-device WebLLM"><span class="hidden sm:inline">⚡ Pro Cloud Mode</span><span class="sm:hidden">⚡ Pro</span></button>
                   <span id="ai-engine-badge" class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-bold text-emerald-300" title="Active AI engine">Gemini</span>
                   <span id="ai-context-badge" class="hidden lg:inline-flex items-center px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-semibold text-slate-400" title="Live workspace context"><svg class="hdsfd-icon"><use href="#i-list-todo"></use></svg> Context</span>
                   <div id="gemini-user-badge" class="flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white/5 border border-white/10 text-[10px] sm:text-[11px] text-slate-300">
@@ -4802,7 +4803,7 @@
     </div>
 
     <script src="vendor/katex/katex.min.js"></script>
-    <script src="app.js?v=7.1"></script>
+    <script src="app.js?v=7.3"></script>
   <script src="hdsfd-ui.js?v=2"></script>
   <script type="module" src="liquid-glass.js?v=1"></script>
   </body>

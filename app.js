@@ -4090,18 +4090,368 @@ function updateAIContextBadge(context) {
   badge.title = 'The AI reads this live workspace snapshot on every message';
 }
 
+// ===== AI TIERS: Puter Pro (opt-in) -> Google key pool -> WebLLM =====
+const AI_PRO_MODE_KEY = 'hdsfd_ai_pro_mode';
+// Final fallback: WebLLM runs a small model in the browser on WebGPU. SmolLM2
+// 360M is the lightest prebuilt chat model: about 200 MB, cached after the
+// first download, and quick enough on a laptop GPU to be a real last resort.
+// Pinned to 0.2.82 on purpose: 0.2.83+ ships a shapeCache regression that
+// disposes buffers still in use during prefill and hangs AMD GPUs
+// (DXGI_ERROR_DEVICE_HUNG, "Instance dropped in popErrorScope").
+// https://github.com/mlc-ai/web-llm/issues/844
+// TODO: unpin once a WebLLM release ships the upstream shape-tuple fix
+// (apache/tvm#20501). 0.2.88 still reproduced the hang on an AMD RDNA-3 GPU,
+// so re-test WebGPU generation there before removing the pin.
+const AI_WEBLLM_MODULE = 'https://esm.run/@mlc-ai/web-llm@0.2.82';
+const AI_WEBLLM_MODEL = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
+const AI_WEBLLM_MODEL_F32 = 'SmolLM2-360M-Instruct-q4f32_1-MLC';
+const AI_PUTER_SRC = 'https://js.puter.com/v2/';
+const AI_THINKING_ID = 'gemini-thinking-indicator';
+
+const AI_ACTION_SCHEMA = [
+  '{"type":"create_task","title":"...","folder":"...","due":"...","deadline":"..."}',
+  '{"type":"create_note","text":"...","color":"yellow"}',
+  '{"type":"start_timer","minutes":25}',
+  '{"type":"pause_timer"}',
+  '{"type":"reset_timer"}',
+  '{"type":"set_soundscape","playing":true,"rain":0.7,"brown_noise":0.5}',
+  '{"type":"play_youtube","song":"...","query":"..."}',
+  '{"type":"create_schedule_entry","title":"Math","days":["Mon","Wed"],"start_time":"09:00","end_time":"10:15"}',
+  '{"type":"create_exam","title":"Physics Final","date":"2026-12-10","time":"09:00"}',
+  '{"type":"complete_task","title":"..."}',
+  '{"type":"delete_task","title":"..."}',
+  '{"type":"navigate_tab","tab":"focus|tasks-notes|notes|settings"}',
+  '{"type":"change_theme","theme":"cyber"}'
+].join('\n');
+
+let puterLoaderPromise = null;
+let webllmEnginePromise = null;
+let webllmProgressHandler = null;
+let webllmModelInUse = AI_WEBLLM_MODEL;
+// Chromium warns "A valid external Instance reference no longer exists" and can
+// drop the device if every GPUAdapter reference is garbage collected, so keep one.
+let webllmAdapterRef = null;
+
 function setAIEngineBadge(data) {
   const badge = document.getElementById('ai-engine-badge');
   if (!badge) return;
   const source = (data && data.source) || 'built_in';
   const labels = {
-    google_oauth_api: 'Gemini · OAuth',
-    google_api_key_pool: 'Gemini · key pool',
-    built_in: 'Offline engine'
+    gemini: 'Gemini',
+    local: 'On-device',
+    puter: 'Puter Pro',
+    built_in: 'HDSFD engine'
   };
-  badge.textContent = labels[source] || 'Gemini';
+  badge.textContent = labels[source] || 'AI';
   badge.dataset.source = source;
-  badge.title = `Model: ${(data && data.model) || 'unknown'}`;
+  const model = (data && data.model) || '';
+  badge.title = model ? `Model: ${model}` : 'Active AI engine';
+}
+
+// ---- Part 3: opt-in Puter.js Pro Cloud Mode ----
+function aiProModeEnabled() {
+  return localStorage.getItem(AI_PRO_MODE_KEY) === 'on';
+}
+
+function applyAIProModeState() {
+  const toggle = document.getElementById('ai-pro-mode-toggle');
+  if (!toggle) return;
+  const on = aiProModeEnabled();
+  toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+  toggle.classList.toggle('text-amber-300', on);
+  toggle.classList.toggle('text-slate-400', !on);
+  toggle.classList.toggle('border-amber-400/50', on);
+  toggle.classList.toggle('border-white/10', !on);
+  toggle.title = on
+    ? 'Pro Cloud Mode is on: Puter.js runs your message before the shared engines'
+    : 'Pro Cloud Mode is off: use the shared 10-key Google AI pool, then on-device WebLLM';
+}
+
+function setAIProMode(enabled) {
+  localStorage.setItem(AI_PRO_MODE_KEY, enabled ? 'on' : 'off');
+  applyAIProModeState();
+  if (enabled) {
+    // Load the script only; no auth call, so no popup until a message is sent.
+    ensurePuterLoaded();
+  }
+}
+
+function toggleAIProMode() {
+  setAIProMode(!aiProModeEnabled());
+}
+
+function ensurePuterLoaded() {
+  if (window.puter && window.puter.ai && typeof window.puter.ai.chat === 'function') {
+    return Promise.resolve(true);
+  }
+  if (!puterLoaderPromise) {
+    puterLoaderPromise = new Promise((resolve) => {
+      const script = document.createElement('script');
+      script.src = AI_PUTER_SRC;
+      script.async = true;
+      script.onload = () => resolve(!!(window.puter && window.puter.ai));
+      script.onerror = () => {
+        puterLoaderPromise = null;
+        resolve(false);
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return puterLoaderPromise;
+}
+
+function puterReplyText(result) {
+  if (!result) return '';
+  if (typeof result === 'string') return result.trim();
+  if (typeof result.text === 'string') return result.text.trim();
+  if (result.message && typeof result.message.content === 'string') {
+    return result.message.content.trim();
+  }
+  if (typeof result.toString === 'function') {
+    const text = result.toString();
+    return text === '[object Object]' ? '' : text.trim();
+  }
+  return '';
+}
+
+// ---- Part 2: final fallback, a tiny WebLLM model in the browser ----
+async function webllmSupported() {
+  if (!navigator.gpu) return false;
+  try {
+    if (!webllmAdapterRef) webllmAdapterRef = await navigator.gpu.requestAdapter();
+    return !!webllmAdapterRef;
+  } catch (err) {
+    return false;
+  }
+}
+
+function webllmProgressPercent(report) {
+  if (!report) return 0;
+  if (report.status === 'done') return 100;
+  const ratio = typeof report.progress === 'number' ? report.progress : 0;
+  return Math.max(0, Math.min(100, Math.round(ratio * 100)));
+}
+
+function loadWebLLM() {
+  if (!webllmEnginePromise) {
+    webllmEnginePromise = (async () => {
+      const webllm = await import(AI_WEBLLM_MODULE);
+      const adapter = webllmAdapterRef || await navigator.gpu.requestAdapter();
+      webllmAdapterRef = adapter;
+      const supportsF16 = !!(adapter && adapter.features && adapter.features.has('shader-f16'));
+      // q4f16 is half the size; q4f32 is the fallback for adapters without f16.
+      const model = supportsF16 ? AI_WEBLLM_MODEL : AI_WEBLLM_MODEL_F32;
+      webllmModelInUse = model;
+      return webllm.CreateMLCEngine(model, {
+        initProgressCallback: (report) => {
+          if (typeof webllmProgressHandler === 'function') {
+            webllmProgressHandler(webllmProgressPercent(report));
+          }
+        }
+      });
+    })();
+    // A failed download must be retryable on the next message, with a fresh
+    // adapter in case the previous GPU device was lost.
+    webllmEnginePromise.catch(() => {
+      webllmEnginePromise = null;
+      webllmAdapterRef = null;
+    });
+  }
+  return webllmEnginePromise;
+}
+
+function withTimeout(promise, ms, message) {
+  let timer = null;
+  const timeout = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function askWebLLM(messages) {
+  // A first download over a slow link must not lock the chat forever.
+  const engine = await withTimeout(
+    loadWebLLM(),
+    600000,
+    'the on-device model did not finish loading'
+  );
+  setThinkingText('On-device AI is thinking…');
+  const completion = await withTimeout(
+    engine.chat.completions.create({
+      messages: messages.map((message) => ({ role: message.role, content: message.content })),
+      temperature: 0.2,
+      max_tokens: 700
+    }),
+    120000,
+    'the on-device model took too long to answer'
+  );
+  const choice = completion && completion.choices && completion.choices[0];
+  const content = choice && choice.message ? choice.message.content : '';
+  return String(content || '').trim();
+}
+
+// ---- Shared prompt/context for the two browser-side engines ----
+function buildBrowserAgentPrompt(contextEnabled) {
+  const lines = [
+    'You are the HDSFD AI Agent inside a student focus dashboard.',
+    'Answer academic questions clearly and concisely, using plain text or light Markdown.'
+  ];
+  if (contextEnabled) {
+    lines.push(
+      'The user allows workspace access. When they ask for an app command, include ONE fenced ```json block in the form {"reply":"...","actions":[...]} using only these action objects:'
+    );
+    lines.push(AI_ACTION_SCHEMA);
+  } else {
+    lines.push(
+      'Workspace access is OFF. You cannot read or change tasks, notes, classes, exams, stats or the timer, and you must not output actions or claim you did.'
+    );
+  }
+  lines.push('If no action is needed, return {"reply":"your answer","actions":[]}.');
+  return lines.join('\n');
+}
+
+function buildOnDeviceContext() {
+  const tasks = allData
+    .filter(item => item.type === 'task' && !item.completed)
+    .slice(0, 12)
+    .map(item => ({
+      title: String(item.title || '').slice(0, 90),
+      due: String(item.due || item.deadline || '').slice(0, 40)
+    }));
+  return {
+    tasks: tasks,
+    timer: {
+      running: !!pomoTimerId,
+      remaining: Number(pomoRemainingSeconds) || 0,
+      duration: Number(pomoDurationSeconds) || 0
+    }
+  };
+}
+
+function buildBrowserMessages(systemPrompt, prompt, context, contextEnabled) {
+  const system = (contextEnabled && context)
+    ? `${systemPrompt}\n\nLIVE WORKSPACE:\n${JSON.stringify(context)}`
+    : systemPrompt;
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: prompt }
+  ];
+}
+
+// Accepts both a JSON envelope and a fenced ```json action block.
+function parseBrowserAgentReply(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text) return null;
+  let envelope = null;
+  try {
+    envelope = JSON.parse(text);
+  } catch (err) {
+    envelope = null;
+  }
+  if (envelope && typeof envelope === 'object' && typeof envelope.reply === 'string') {
+    return {
+      reply: envelope.reply,
+      actions: Array.isArray(envelope.actions) ? envelope.actions : []
+    };
+  }
+  const match = text.match(/```json\s*(\{[\s\S]*?\})\s*```/);
+  if (!match) return { reply: text, actions: [] };
+  let actions = [];
+  try {
+    const parsed = JSON.parse(match[1]);
+    actions = parsed && Array.isArray(parsed.actions) ? parsed.actions : [];
+  } catch (err) {
+    actions = [];
+  }
+  const reply = text.replace(match[0], '').trim();
+  return { reply: reply || text, actions: actions };
+}
+
+function setThinkingText(message) {
+  const label = document.getElementById('gemini-thinking-text');
+  if (label) label.textContent = message;
+  const stream = document.getElementById('gemini-agent-chat-stream');
+  if (stream) stream.scrollTop = stream.scrollHeight;
+}
+
+function addAssistantTurn(content, actions) {
+  geminiChatHistory.push({
+    role: 'model',
+    content: content,
+    actions: actions || [],
+    created_at: new Date().toISOString()
+  });
+  renderGeminiChatMessages();
+}
+
+function runAssistantActions(actions) {
+  // The executor already refuses to run anything while context sharing is off.
+  if (!aiContextEnabled() || !Array.isArray(actions) || !actions.length) return;
+  actions.forEach(act => executeAgentAction(act));
+}
+
+async function askServerChain(prompt, contextEnabled, aiContext) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  let raw = '';
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: prompt,
+        context: aiContext,
+        include_context: contextEnabled,
+        allow_actions: contextEnabled,
+        include_notes: contextEnabled
+      }),
+      signal: controller.signal
+    });
+    raw = await res.text();
+  } finally {
+    clearTimeout(timeout);
+  }
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    throw new Error('The AI service returned an unexpected response.');
+  }
+}
+
+async function replyWithWebLLM(prompt, contextEnabled) {
+  if (!(await webllmSupported())) {
+    addAssistantTurn(
+      'The on-device fallback needs WebGPU, which this browser does not expose. Enable ⚡ Pro Cloud Mode in the chat header to run a cloud model from your browser.',
+      []
+    );
+    return;
+  }
+  webllmProgressHandler = (percent) => setThinkingText(`Downloading lightweight on-device AI… ${percent}%`);
+  setThinkingText('Downloading lightweight on-device AI… 0%');
+  try {
+    const messages = buildBrowserMessages(
+      buildBrowserAgentPrompt(contextEnabled),
+      prompt,
+      contextEnabled ? buildOnDeviceContext() : null,
+      contextEnabled
+    );
+    const parsed = parseBrowserAgentReply(await askWebLLM(messages));
+    if (!parsed) {
+      addAssistantTurn('The on-device model returned an empty answer. Please try again.', []);
+      return;
+    }
+    addAssistantTurn(parsed.reply, parsed.actions);
+    setAIEngineBadge({ source: 'local', model: webllmModelInUse });
+    runAssistantActions(parsed.actions);
+  } catch (err) {
+    console.error('On-device AI error:', err);
+    addAssistantTurn(
+      `The on-device model could not answer (${err && err.message ? err.message : 'on-device engine error'}). Enable ⚡ Pro Cloud Mode in the chat header and try again.`,
+      []
+    );
+  } finally {
+    webllmProgressHandler = null;
+  }
 }
 
 async function sendGeminiAgentMessage(optPrompt) {
@@ -4111,7 +4461,6 @@ async function sendGeminiAgentMessage(optPrompt) {
   if (!text) return;
 
   if (input) input.value = '';
-  const currentOwner = googleAccount || userName || 'Guest';
 
   // Add User turn to local state
   geminiChatHistory.push({
@@ -4119,89 +4468,112 @@ async function sendGeminiAgentMessage(optPrompt) {
     content: text,
     created_at: new Date().toISOString()
   });
- awardActivityCoins(3, null);
+  awardActivityCoins(3, null);
   renderGeminiChatMessages();
 
-  // Show Thinking bubble
+  // Show the Thinking bubble; later tiers rewrite its label in place.
   const stream = document.getElementById('gemini-agent-chat-stream');
   isGeminiThinking = true;
-  const thinkingId = 'gemini-thinking-indicator';
   if (stream) {
     const thinkEl = document.createElement('div');
-    thinkEl.id = thinkingId;
+    thinkEl.id = AI_THINKING_ID;
     thinkEl.className = 'flex items-start gap-3 max-w-[92%]';
     thinkEl.innerHTML = `
       <div class="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-500 via-indigo-500 to-pink-500 flex items-center justify-center text-white shrink-0 shadow-md animate-pulse">${hdsfdIcon('sparkles')}</div>
       <div class="bg-[#1e1f20] border border-white/10 p-3.5 rounded-2xl rounded-tl-sm text-slate-400 text-xs italic flex items-center gap-2">
         <span class="inline-block w-2 h-2 rounded-full bg-sky-400 animate-ping"></span>
-        <span>Gemini AI is analyzing & executing...</span>
+        <span id="gemini-thinking-text">Gemini AI is analyzing & executing...</span>
       </div>
     `;
     stream.appendChild(thinkEl);
     stream.scrollTop = stream.scrollHeight;
   }
 
+  const contextEnabled = aiContextEnabled();
+  const aiContext = contextEnabled ? buildAIWorkspaceContext() : null;
+  if (aiContext) updateAIContextBadge(aiContext);
+  else updateAIContextOffBadge();
+
   try {
-    const savedApiKey = localStorage.getItem('hdsfd_gemini_api_key') || '';
-    const contextEnabled = aiContextEnabled();
-    const aiContext = contextEnabled ? buildAIWorkspaceContext() : null;
-    if (aiContext) updateAIContextBadge(aiContext);
-    else updateAIContextOffBadge();
-    const res = await fetch('/api/gemini/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        prompt: text,
-        username: currentOwner,
-        api_key: savedApiKey,
-        context: aiContext,
-        include_context: contextEnabled,
-        allow_actions: contextEnabled,
-        include_notes: contextEnabled
-      })
-    });
-
-    const data = await res.json();
-    const thinkEl = document.getElementById(thinkingId);
-    if (thinkEl) thinkEl.remove();
-
-    if (data.status === 'success') {
-      const responseText = data.text || '';
-      const actions = data.actions || [];
-      setAIEngineBadge(data);
-
-      geminiChatHistory.push({
-        role: 'model',
-        content: responseText,
-        actions: actions,
-        created_at: new Date().toISOString()
-      });
-
-      renderGeminiChatMessages();
-
-      // Execute all parsed agent actions live!
-      if (actions && actions.length > 0) {
-        actions.forEach(act => executeAgentAction(act));
+    // Part 3: Pro Cloud Mode (Puter.js) runs first when the user opted in.
+    if (aiProModeEnabled()) {
+      setThinkingText('Puter Pro is thinking…');
+      const loaded = await ensurePuterLoaded();
+      if (loaded) {
+        try {
+          const messages = buildBrowserMessages(
+            buildBrowserAgentPrompt(contextEnabled),
+            text,
+            contextEnabled ? buildOnDeviceContext() : null,
+            contextEnabled
+          );
+          // An ignored sign-in popup must not freeze the chat forever.
+          const puterText = await withTimeout(
+            window.puter.ai.chat(messages),
+            45000,
+            'Puter sign-in did not finish'
+          );
+          const parsed = parseBrowserAgentReply(puterReplyText(puterText));
+          if (parsed) {
+            addAssistantTurn(parsed.reply, parsed.actions);
+            setAIEngineBadge({ source: 'puter', model: 'Puter' });
+            runAssistantActions(parsed.actions);
+            return;
+          }
+        } catch (err) {
+          console.warn('Puter Pro unavailable:', err && err.message ? err.message : err);
+          addAssistantTurn(
+            `⚡ Pro Cloud Mode could not finish this message (${err && err.message ? err.message : 'Puter unavailable'}). Using the standard engines instead.`,
+            []
+          );
+        }
+      } else {
+        addAssistantTurn(
+          '⚡ Pro Cloud Mode is on, but the Puter.js script did not load. Using the standard engines instead.',
+          []
+        );
       }
-    } else {
-      throw new Error(data.message || 'Error calling Gemini Agent');
     }
-  } catch (err) {
-    console.error('Gemini agent error:', err);
-    const thinkEl = document.getElementById(thinkingId);
-    if (thinkEl) thinkEl.remove();
 
-    geminiChatHistory.push({
-      role: 'model',
-      content: `Error executing request: ${err.message}. Please check connection.`,
-      actions: [],
-      created_at: new Date().toISOString()
-    });
-    renderGeminiChatMessages();
+    setThinkingText('Gemini AI is analyzing & executing...');
+    const data = await askServerChain(text, contextEnabled, aiContext);
+
+    if (data && data.status === 'success') {
+      addAssistantTurn(data.text || '', data.actions || []);
+      setAIEngineBadge(data);
+      runAssistantActions(data.actions || []);
+      return;
+    }
+
+    const serverMessage = String((data && data.message) || '');
+    const descendToOnDevice = !!data && (
+      data.status === 'fallback'
+      || data.use_local_fallback === true
+      || (data.status === 'error' && /not configured/i.test(serverMessage))
+    );
+    if (descendToOnDevice) {
+      await replyWithWebLLM(text, contextEnabled);
+      return;
+    }
+
+    throw new Error(serverMessage || 'The AI service did not answer.');
+  } catch (err) {
+    console.error('AI agent error:', err);
+    addAssistantTurn(
+      `Error executing request: ${err && err.message ? err.message : err}. Please check connection.`,
+      []
+    );
   } finally {
+    const thinkEl = document.getElementById(AI_THINKING_ID);
+    if (thinkEl) thinkEl.remove();
+    webllmProgressHandler = null;
     isGeminiThinking = false;
   }
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+  applyAIProModeState();
+});
 
 // ===== REAL-TIME AGENT ACTION EXECUTOR =====
 function executeAgentAction(action) {

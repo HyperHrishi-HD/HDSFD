@@ -9,9 +9,37 @@ import datetime
 import threading
 import base64
 import hashlib
+import time
 import secrets
 import uuid
 from datetime import timedelta, timezone
+
+
+def _load_env_file(path):
+    """Load KEY=value pairs from a local .env so keys survive a restart.
+
+    Real environment variables always win, so an explicit export still works.
+    """
+    try:
+        with open(path, 'r', encoding='utf-8') as handle:
+            lines = handle.readlines()
+    except OSError:
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('export '):
+            line = line[7:].strip()
+        name, sep, value = line.partition('=')
+        name = name.strip()
+        value = value.strip().strip('"').strip("'")
+        if sep and name and value and name not in os.environ:
+            os.environ[name] = value
+
+
+# Provider keys can live in an untracked .env instead of being exported by hand.
+_load_env_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env'))
 
 try:
     from backend.school_connect import (
@@ -52,8 +80,9 @@ if not env_keys and os.environ.get('GEMINI_API_KEY'):
 if env_keys:
     GEMINI_KEY_POOL.extend(env_keys)
 
-# 2. Try private secrets_config.json file
-if not GEMINI_KEY_POOL:
+# 2. Try private secrets_config.json file (tests set the ignore flag).
+# It loads even when an env key exists, so the whole shared pool is used.
+if os.environ.get('HDSFD_AI_IGNORE_FILE_KEYS') != '1':
     for possible_path in [
         os.path.join(os.path.dirname(__file__), 'secrets_config.json'),
         os.path.join(os.getcwd(), 'secrets_config.json'),
@@ -71,6 +100,9 @@ if not GEMINI_KEY_POOL:
                     break
             except Exception:
                 pass
+
+# The same key can arrive from the environment and the file; count it once.
+GEMINI_KEY_POOL = list(dict.fromkeys(GEMINI_KEY_POOL))
 
 _gemini_key_index = 0
 _gemini_key_lock = threading.Lock()
@@ -202,6 +234,14 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS ai_rate_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            bucket TEXT NOT NULL,
+            at REAL NOT NULL
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_ai_rate_events_lookup ON ai_rate_events (bucket, at)')
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS user_stats (
             username TEXT PRIMARY KEY,
@@ -1569,18 +1609,244 @@ def _answer_from_live_context(lower, context):
     return "\n".join(lines)
 
 
+
+# ===== Google AI Studio backend (the default AI) =====
+# The default assistant runs ONLY on the shared Google AI Studio key pool.
+# New AQ.-format keys authenticate with the x-goog-api-key header; putting
+# them in the URL is what breaks them in other tools. Pro Cloud Mode
+# (Puter.js) and the on-device WebLLM tier live in app.js, not here.
+AI_PROMPT_LIMIT = 4000
+AI_CONTEXT_LIMIT = 60000
+AI_REQUEST_TIMEOUT = 20
+AI_TOTAL_BUDGET = 40  # stays under the browser's 45s abort
+AI_NOT_CONFIGURED = 'AI is not configured on the server yet.'
+AI_GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
+# Lite first: fastest and the highest free-tier quota. The full flash alias is
+# the model-level fallback for keys that cannot use lite.
+AI_GEMINI_MODELS = ('gemini-flash-lite-latest', 'gemini-flash-latest')
+# A 429 parks one key for a minute so round-robin stops hammering it.
+AI_KEY_COOLDOWN = 60
+_gemini_cooldowns = {}
+_gemini_cooldowns_lock = threading.Lock()
+
+
+def _ai_model_candidates(configured=None):
+    models = []
+    for model in (configured, *AI_GEMINI_MODELS):
+        model = (model or '').strip()
+        if model and model not in models:
+            models.append(model)
+    return models
+
+
+def _ai_key_id(key):
+    """Stable, non-reversible id for logs and cooldowns (never the key)."""
+    return hashlib.sha256(key.encode('utf-8')).hexdigest()[:12]
+
+
+def _ai_key_is_cooling(key):
+    with _gemini_cooldowns_lock:
+        return _gemini_cooldowns.get(_ai_key_id(key), 0) > time.time()
+
+
+def _ai_cool_key(key, seconds=AI_KEY_COOLDOWN):
+    with _gemini_cooldowns_lock:
+        _gemini_cooldowns[_ai_key_id(key)] = time.time() + seconds
+
+
+def _ai_gemini_keys():
+    """Every configured key, rotated: the environment one, then the pool."""
+    keys = []
+    env_key = (os.environ.get('GEMINI_API_KEY') or '').strip()
+    if env_key:
+        keys.append(env_key)
+    for pooled in get_ordered_key_candidates():
+        if pooled not in keys:
+            keys.append(pooled)
+    return keys
+
+
+def _ai_gemini_configs():
+    """Google-only failover order, ready keys only.
+
+    A cooling key is skipped until its cooldown ends, so an exhausted pool
+    reaches the browser fallback immediately instead of retrying ten keys.
+    """
+    configured = (os.environ.get('GEMINI_MODEL') or '').strip()
+    return [
+        {
+            'name': 'gemini',
+            'kind': 'gemini',
+            'key': key,
+            'models': _ai_model_candidates(configured),
+        }
+        for key in _ai_gemini_keys()
+        if not _ai_key_is_cooling(key)
+    ]
+
+
+def _ai_post(url, headers=None, json_body=None, timeout=None):
+    """The single HTTP seam, so tests can exercise the chain without a network."""
+    import requests
+    return requests.post(
+        url,
+        headers=headers or {},
+        json=json_body,
+        timeout=timeout or AI_REQUEST_TIMEOUT,
+    )
+
+
+def _ai_trim_context(payload, limit=AI_CONTEXT_LIMIT):
+    """Keep the newest items and clip the payload to the 60 KB context ceiling."""
+    if not isinstance(payload, dict) or not payload:
+        return {}
+    trimmed = dict(payload)
+    fields = ('tasks', 'notes', 'schedule', 'exams', 'folders')
+
+    def _size():
+        try:
+            return len(json.dumps(trimmed, ensure_ascii=False, default=str))
+        except (TypeError, ValueError):
+            return limit + 1
+
+    while _size() > limit:
+        target = None
+        for field in fields:
+            items = trimmed.get(field)
+            if isinstance(items, list) and len(items) > 1:
+                if target is None or len(items) > len(trimmed[target]):
+                    target = field
+        if target is None:
+            break
+        # The client sends oldest first, so dropping the front keeps the newest.
+        trimmed[target] = trimmed[target][1:]
+
+    if _size() > limit:
+        try:
+            serialized = json.dumps(trimmed, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            return {}
+        return {'summary': serialized[:max(0, limit - 32)]}
+    return trimmed
+
+
+def _ai_gemini_contents(history_rows, prompt, include_history):
+    contents = []
+    if include_history:
+        for row in history_rows:
+            contents.append({
+                'role': 'user' if row['role'] == 'user' else 'model',
+                'parts': [{'text': row['content']}],
+            })
+    contents.append({'role': 'user', 'parts': [{'text': prompt}]})
+    return contents
+
+
+def _ai_generate(provider, model, system_instruction, history_rows, prompt, context_enabled):
+    """One Gemini attempt. Returns (text, model, status_code).
+
+    The key travels in the x-goog-api-key header, never in the URL, and the
+    workspace prompt goes in Gemini's native systemInstruction field.
+    """
+    response = _ai_post(
+        AI_GEMINI_URL.format(model=model),
+        headers={
+            'Content-Type': 'application/json',
+            'x-goog-api-key': provider['key'],
+        },
+        json_body={
+            'systemInstruction': {'parts': [{'text': system_instruction}]},
+            'contents': _ai_gemini_contents(
+                history_rows, prompt, bool(context_enabled)
+            ),
+            'generationConfig': {'temperature': 0.7, 'maxOutputTokens': 2048},
+        },
+        timeout=AI_REQUEST_TIMEOUT,
+    )
+    if response.status_code != 200:
+        return '', model, response.status_code
+    payload = response.json()
+    if (payload.get('promptFeedback') or {}).get('blockReason'):
+        return '', model, response.status_code
+    candidates = payload.get('candidates') or []
+    if not candidates:
+        return '', model, response.status_code
+    parts = (candidates[0].get('content') or {}).get('parts') or []
+    text = ''.join(
+        str(part.get('text') or '') for part in parts if isinstance(part, dict)
+    ).strip()
+    return text, payload.get('modelVersion') or model, response.status_code
+
+
+def _ai_rate_buckets():
+    forwarded = (request.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
+    address = forwarded or request.remote_addr or 'unknown'
+    buckets = ['ip:' + hashlib.sha256(address.encode('utf-8')).hexdigest()[:16]]
+    user = current_user()
+    if user:
+        buckets.append('user:' + user)
+    return buckets
+
+
+def _ai_hourly_limit():
+    try:
+        return max(1, int(os.environ.get('HDSFD_AI_RATE_LIMIT', '20')))
+    except (TypeError, ValueError):
+        return 20
+
+
+def _ai_rate_limited():
+    """Sliding-hour quota, persisted in SQLite so a restart cannot reset it."""
+    limit = _ai_hourly_limit()
+    now = datetime.datetime.now(timezone.utc).timestamp()
+    window_start = now - 3600
+    buckets = _ai_rate_buckets()
+    conn = get_db()
+    try:
+        conn.execute('DELETE FROM ai_rate_events WHERE at < ?', (window_start,))
+        placeholders = ','.join('?' for _ in buckets)
+        rows = conn.execute(
+            f'SELECT bucket, COUNT(*) AS hits FROM ai_rate_events '
+            f'WHERE at >= ? AND bucket IN ({placeholders}) GROUP BY bucket',
+            [window_start] + buckets,
+        ).fetchall()
+        counts = {row['bucket']: row['hits'] for row in rows}
+        if any(counts.get(bucket, 0) >= limit for bucket in buckets):
+            conn.commit()
+            return True
+        conn.executemany(
+            'INSERT INTO ai_rate_events (bucket, at) VALUES (?, ?)',
+            [(bucket, now) for bucket in buckets],
+        )
+        conn.commit()
+        return False
+    except Exception as exc:
+        # A broken ledger must not take the assistant down.
+        logger.warning(f'AI rate limit unavailable: {type(exc).__name__}')
+        return False
+    finally:
+        conn.close()
+
+
+@app.route('/api/chat', methods=['POST'])
 @app.route('/api/gemini/generate', methods=['POST'])
 def gemini_generate():
-    data = request.json or {}
-    prompt = data.get('prompt', '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Invalid JSON body"})
+
+    prompt = str(data.get('prompt') or '').strip()
     # Signed-in sessions own their history; guests keep the local-only bucket.
     username = current_user() or data.get('username') or 'Guest'
-    api_key = data.get('api_key') or os.environ.get('GEMINI_API_KEY')
-    
-    if not prompt:
-        return jsonify({"status": "error", "message": "Prompt is required"}), 400
 
-    is_guest = (not username) or (username.lower() in ['guest', 'user', 'null', 'undefined', ''])
+    if not prompt:
+        return jsonify({"status": "error", "message": "Prompt is required"})
+
+    # A runaway paste must never reach a provider: cap it, do not reject it.
+    prompt = prompt[:AI_PROMPT_LIMIT]
+
+    if _ai_rate_limited():
+        return jsonify({"status": "fallback", "use_local_fallback": True, "text": "", "actions": []})
     # Workspace access is opt-out. When off, the request is plain Gemini: no
     # workspace context, no chat memory and no app actions.
     context_enabled = data.get('include_context') is not False
@@ -1615,18 +1881,7 @@ def gemini_generate():
             )
     
     conn = get_db()
-    access_token = None
     try:
-        if not is_guest:
-            creds = get_google_credentials(username)
-            if creds and creds.valid:
-                access_token = creds.token
-
-        if not api_key:
-            row = conn.execute("SELECT api_key FROM gemini_keys ORDER BY updated_at DESC LIMIT 1").fetchone()
-            if row and row['api_key']:
-                api_key = row['api_key']
-
         # Fetch recent chat history (last 20 messages for stronger continuity)
         history_rows = conn.execute(
             "SELECT role, content FROM gemini_chat_history WHERE username = ? ORDER BY id DESC LIMIT 20",
@@ -1708,7 +1963,7 @@ def gemini_generate():
         )
 
     # ---- Live workspace context injected by the client on every request ----
-    live_context = data.get('context') or {}
+    live_context = _ai_trim_context(data.get('context'))
     if context_enabled and isinstance(live_context, dict) and live_context:
         import datetime as _context_datetime
         def _clip_ctx(value, limit=90):
@@ -1790,465 +2045,67 @@ def gemini_generate():
             "questions about their tasks, folders, notes, classes, exams, progress or what they should do next. "
             "Reference real titles and dates from it. Never invent tasks, notes, classes or exams that are not listed. "
             "If the user asks to complete or delete something, match it against the titles shown below.\n"
-            + "\n".join(ctx_lines)
+            + "\n".join(ctx_lines)[:AI_CONTEXT_LIMIT]
         )
 
-    contents = []
-    contents.append({
-        "role": "user",
-        "parts": [{"text": f"[System Context]: {system_instruction}"}]
-    })
-    contents.append({
-        "role": "model",
-        "parts": [{"text": "Understood! I am the HDSFD AI Agent. I will answer any academic questions and execute app actions seamlessly."}]
-    })
+    # ---- One system prompt, one history window, one user turn ----
+    # Gemini gets native contents. The privacy gate already removed history
+    # and actions when off.
+    generated_text = ''
+    model_name = None
+    source = None
 
-    if context_enabled:
-        for h in history_rows:
-            role = "user" if h['role'] == 'user' else "model"
-            contents.append({
-                "role": role,
-                "parts": [{"text": h['content']}]
-            })
-
-    contents.append({
-        "role": "user",
-        "parts": [{"text": prompt}]
-    })
-
-    generated_text = privacy_command_response
-    model_name = "gemini-2.0-flash"
-    source = "built_in"
-
-    # 1. Call via Google OAuth Access Token (Gemini 2.0 Flash / 1.5 Flash)
-    if not is_guest and access_token and not generated_text:
-        try:
-            import requests
-            headers = {
-                "Authorization": f"Bearer {access_token}",
-                "Content-Type": "application/json"
-            }
-            payload = {
-                "contents": contents,
-                "generationConfig": { "temperature": 0.7, "maxOutputTokens": 2048 }
-            }
-            for model_candidate in ["gemini-flash-latest", "gemini-2.0-flash", "gemini-1.5-flash"]:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_candidate}:generateContent"
-                res = requests.post(url, headers=headers, json=payload, timeout=20)
-                if res.status_code == 200:
-                    result_json = res.json()
-                    candidates = result_json.get("candidates", [])
-                    if candidates:
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        generated_text = "".join(p.get("text", "") for p in parts)
-                        model_name = model_candidate
-                        source = "google_oauth_api"
-                        break
-        except Exception as e:
-            logger.warning(f"OAuth Generative AI call error: {e}")
-
-    # 2. Call via Load-Balanced Gemini API Key Pool (Round-Robin & Automatic Quota Failover)
-    if not is_guest and not generated_text:
-        key_candidates = get_ordered_key_candidates(api_key)
-        import requests
-        payload = {
-            "contents": contents,
-            "generationConfig": { "temperature": 0.7, "maxOutputTokens": 2048 }
-        }
-        for candidate_key in key_candidates:
-            if generated_text:
+    if privacy_command_response:
+        generated_text = privacy_command_response
+        source = 'built_in'
+    else:
+        configs = _ai_gemini_configs()
+        if not configs:
+            conn.close()
+            if _ai_gemini_keys():
+                # Every key is cooling: the browser's local model takes over.
+                return jsonify({"status": "fallback", "use_local_fallback": True, "text": "", "actions": []})
+            return jsonify({"status": "error", "message": AI_NOT_CONFIGURED})
+        deadline = time.monotonic() + AI_TOTAL_BUDGET
+        for config in configs:
+            if generated_text or time.monotonic() >= deadline:
                 break
-            for model_candidate in ["gemini-flash-latest", "gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-2.0-flash", "gemini-1.5-flash"]:
+            for model in config['models']:
                 try:
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_candidate}:generateContent?key={candidate_key}"
-                    res = requests.post(url, json=payload, timeout=20)
-                    if res.status_code == 200:
-                        result_json = res.json()
-                        candidates = result_json.get("candidates", [])
-                        if candidates:
-                            parts = candidates[0].get("content", {}).get("parts", [])
-                            generated_text = "".join(p.get("text", "") for p in parts)
-                            if generated_text:
-                                model_name = model_candidate
-                                source = "google_api_key_pool"
-                                break
-                    elif res.status_code in [429, 403, 500, 503]:
-                        logger.warning(f"Key candidate status {res.status_code}, automatically failing over to next pool key...")
-                        break
-                except Exception as ex:
-                    logger.warning(f"API key candidate error: {ex}")
+                    text, model_used, status = _ai_generate(
+                        config, model, system_instruction, history_rows, prompt, context_enabled
+                    )
+                except Exception as exc:
+                    # Log the key fingerprint, never the key or the URL.
+                    logger.warning(
+                        "Gemini key %s unreachable (%s)",
+                        _ai_key_id(config['key']), type(exc).__name__,
+                    )
+                    break  # transport problem: next key, not next model
+                if text:
+                    generated_text = text
+                    model_name = model_used or model
+                    source = 'gemini'
                     break
+                if status in (429, 403):
+                    _ai_cool_key(config['key'])
+                    break  # quota or block: park this key, try the next one
+                if status in (400, 401):
+                    _ai_cool_key(config['key'], 3600)
+                    break  # invalid key: keep it out of rotation for an hour
+                if status == 404:
+                    continue  # model unavailable on this key: next model
+                if status and status >= 500:
+                    _ai_cool_key(config['key'], 30)
+                    break  # provider hiccup: next key
+                break  # empty 200 (safety block) or unexpected status
 
-    # 3. Dynamic Natural Language Agent Engine for Instant Context-Aware Answers
+    # Nothing answered (all failed, timed out or were rate limited): the
+    # browser takes over with its on-device model.
     if not generated_text:
-        lower = prompt.lower().strip()
-        actions = []
+        conn.close()
+        return jsonify({"status": "fallback", "use_local_fallback": True, "text": "", "actions": []})
 
-        # Intent: Questions about the user's own workspace → answer from live context
-        context_answer = _answer_from_live_context(lower, live_context) if context_enabled else ''
-        if context_answer:
-            generated_text = context_answer
-
-        # Intent: Create/Add Task
-        elif context_enabled and any(w in lower for w in ['task', 'assignment', 'hw', 'homework', 'todo', 'due']) and any(w in lower for w in ['add', 'create', 'schedule', 'set', 'make', 'put', 'need', 'task:']):
-            raw_title = prompt
-            for remove_word in ['add a task to:', 'add a task to', 'add a task:', 'add a task', 'add task:', 'add task to', 'add task', 'create task:', 'create a task:', 'create task', 'create a task', 'schedule a task:', 'schedule task:', 'schedule a task', 'schedule task', 'task:', 'please add', 'please create']:
-                if raw_title.lower().startswith(remove_word):
-                    raw_title = raw_title[len(remove_word):].strip(': ').strip()
-
-            clean_title = raw_title.split('in ')[0].split('due ')[0].strip() or 'Study Assignment'
-            clean_title = clean_title[0].upper() + clean_title[1:] if len(clean_title) > 1 else 'Study Session'
-            
-            folder = 'General'
-            if 'chem' in lower: folder = 'Chemistry'
-            elif 'math' in lower or 'calc' in lower or 'algebra' in lower: folder = 'Math'
-            elif 'sat' in lower: folder = 'HW SAT'
-            elif 'physic' in lower: folder = 'Physics'
-            elif 'bio' in lower: folder = 'Biology'
-            elif 'history' in lower: folder = 'History'
-
-            due_date = 'Tomorrow 5:00 PM'
-            if 'today' in lower: due_date = 'Today 8:00 PM'
-            elif 'friday' in lower: due_date = 'Friday 5:00 PM'
-            elif 'monday' in lower: due_date = 'Monday 9:00 AM'
-
-            actions.append({
-                "type": "create_task",
-                "title": clean_title,
-                "folder": folder,
-                "due": due_date,
-                "deadline": ""
-            })
-            action_json = json.dumps({"actions": [actions[0]]})
-            generated_text = (
-                f"✅ **Task Created:** I've added **\"{clean_title}\"** to your **{folder}** folder due **{due_date}**!\n\n"
-                f"It is now synced with your Task lists, Calendar grid, and Google Tasks.\n\n"
-                f"```json\n{action_json}\n```"
-            )
-
-        # Intent: Create Sticky Note
-        elif context_enabled and any(w in lower for w in ['note', 'sticky', 'post-it', 'postit', 'pad']) and any(w in lower for w in ['create', 'add', 'make', 'write', 'put', 'stick', 'generate']):
-            color = 'yellow'
-            if 'pink' in lower: color = 'pink'
-            elif 'blue' in lower or 'cyan' in lower: color = 'blue'
-            elif 'green' in lower: color = 'green'
-            elif 'purple' in lower: color = 'purple'
-
-            # Extract the actual topic from the prompt
-            topic_raw = prompt
-            for strip_prefix in [
-                'create a yellow sticky note:', 'create a pink sticky note:', 'create a blue sticky note:',
-                'create a green sticky note:', 'create a purple sticky note:',
-                'create a yellow sticky note about', 'create a pink sticky note about',
-                'create a blue sticky note about', 'create a green sticky note about',
-                'create a purple sticky note about',
-                'create a sticky note:', 'create a sticky note about',
-                'create a note:', 'create a note about',
-                'add a sticky note:', 'add a sticky note about',
-                'add a note:', 'add a note about',
-                'make a sticky note:', 'make a sticky note about',
-                'make a note:', 'make a note about',
-                'write a sticky note:', 'write a sticky note about',
-                'write a note:', 'write a note about',
-                'sticky note:', 'sticky note about',
-                'note:', 'note about',
-            ]:
-                if topic_raw.lower().startswith(strip_prefix):
-                    topic_raw = topic_raw[len(strip_prefix):].strip()
-                    break
-
-            topic_lower = topic_raw.lower().strip()
-            topic_title = topic_raw.strip()
-            if topic_title:
-                topic_title = topic_title[0].upper() + topic_title[1:]
-
-            # Comprehensive academic knowledge base for offline note generation
-            knowledge = {
-                'calculus': ("📈 Calculus Rules", "• Power: (xⁿ)' = n·xⁿ⁻¹\n• Product: (uv)' = u'v + uv'\n• Quotient: (u/v)' = (u'v - uv') / v²\n• Chain: [f(g(x))]' = f'(g(x))·g'(x)\n• ∫xⁿ dx = xⁿ⁺¹/(n+1) + C"),
-                'derivative': ("📈 Calculus Rules", "• Power: (xⁿ)' = n·xⁿ⁻¹\n• Product: (uv)' = u'v + uv'\n• Quotient: (u/v)' = (u'v - uv') / v²\n• Chain: [f(g(x))]' = f'(g(x))·g'(x)"),
-                'integral': ("📈 Integration Rules", "• ∫xⁿ dx = xⁿ⁺¹/(n+1) + C\n• ∫eˣ dx = eˣ + C\n• ∫sin(x) dx = -cos(x) + C\n• ∫1/x dx = ln|x| + C\n• u-Substitution & Integration by Parts"),
-                'quadratic': ("📐 Quadratic Formula", "• x = (-b ± √(b² - 4ac)) / (2a)\n• Vertex: x = -b / (2a)\n• Δ = b² - 4ac (Discriminant)\n• Δ > 0 → two real roots\n• Δ = 0 → one repeated root\n• Δ < 0 → no real roots"),
-                'trigonometry': ("📐 Trigonometry", "• sin²θ + cos²θ = 1\n• tan θ = sin θ / cos θ\n• Law of Sines: a/sinA = b/sinB\n• Law of Cosines: c² = a² + b² - 2ab·cosC\n• Unit Circle: 0°, 30°, 45°, 60°, 90°"),
-                'algebra': ("📐 Algebra Essentials", "• Slope: m = (y₂-y₁)/(x₂-x₁)\n• Slope-intercept: y = mx + b\n• Point-slope: y - y₁ = m(x - x₁)\n• Distance: d = √[(x₂-x₁)² + (y₂-y₁)²]\n• Midpoint: ((x₁+x₂)/2, (y₁+y₂)/2)"),
-                'kinematic': ("⚡ Kinematics Equations", "• v = v₀ + at\n• Δx = v₀t + ½at²\n• v² = v₀² + 2aΔx\n• Δx = ½(v₀ + v)t\n• Free fall: a = g = 9.8 m/s²"),
-                'physics': ("⚡ Physics Fundamentals", "• F = ma (Newton's 2nd Law)\n• W = F·d·cosθ (Work)\n• KE = ½mv² (Kinetic Energy)\n• PE = mgh (Potential Energy)\n• p = mv (Momentum)"),
-                'newton': ("⚡ Newton's Laws", "• 1st: Object at rest stays at rest (inertia)\n• 2nd: F_net = m·a\n• 3rd: Every action has equal & opposite reaction\n• Weight: W = mg\n• Friction: f = μ·N"),
-                'electricity': ("⚡ Electricity & Circuits", "• V = IR (Ohm's Law)\n• P = IV = I²R = V²/R\n• Series: R_total = R₁ + R₂ + ...\n• Parallel: 1/R = 1/R₁ + 1/R₂ + ...\n• Coulomb's Law: F = kq₁q₂/r²"),
-                'chemistry': ("🧪 Chemistry Principles", "• Ideal Gas: PV = nRT\n• Molarity = mol / L\n• pH = -log[H⁺]\n• ΔG = ΔH - TΔS\n• Avogadro: 6.022 × 10²³"),
-                'periodic': ("🧪 Periodic Table Trends", "• Electronegativity ↑ across, ↓ down\n• Atomic radius ↓ across, ↑ down\n• Ionization energy ↑ across, ↓ down\n• Metals (left) → Nonmetals (right)\n• Noble gases: full valence shells"),
-                'organic': ("🧪 Organic Chemistry", "• Alkanes: CₙH₂ₙ₊₂ (single bonds)\n• Alkenes: CₙH₂ₙ (double bonds)\n• Alkynes: CₙH₂ₙ₋₂ (triple bonds)\n• Functional groups: -OH, -COOH, -NH₂\n• Isomers: same formula, different structure"),
-                'biology': ("🧬 Biology Core", "• Cell: membrane → cytoplasm → nucleus\n• Mitosis: PMAT (Prophase, Metaphase, Anaphase, Telophase)\n• DNA: A-T, G-C base pairing\n• Central Dogma: DNA → RNA → Protein\n• ATP: cellular energy currency"),
-                'plant': ("🌱 Plant Biology", "• Primary Growth — elongation at root/shoot tips via apical meristems\n• Secondary Growth — thickening via lateral meristems (vascular & cork cambium)\n• Photosynthesis: 6CO₂ + 6H₂O → C₆H₁₂O₆ + 6O₂\n• Xylem: water up | Phloem: sugars down\n• Tropisms: photo- (light), gravi- (gravity), thigmo- (touch)"),
-                'photosynthesis': ("🌱 Photosynthesis", "• Overall: 6CO₂ + 6H₂O + light → C₆H₁₂O₆ + 6O₂\n• Light Reactions: thylakoid membranes → ATP + NADPH + O₂\n• Calvin Cycle: stroma → G3P → glucose\n• Chlorophyll absorbs red & blue light\n• Factors: light intensity, CO₂, temperature"),
-                'cell': ("🧬 Cell Biology", "• Prokaryotic: no nucleus (bacteria)\n• Eukaryotic: membrane-bound nucleus\n• Mitochondria: powerhouse (ATP)\n• Ribosomes: protein synthesis\n• Cell membrane: phospholipid bilayer"),
-                'genetics': ("🧬 Genetics", "• Genotype vs Phenotype\n• Dominant (AA, Aa) vs Recessive (aa)\n• Punnett Square: predict offspring ratios\n• Mendel's Laws: segregation & independent assortment\n• Codominance, Incomplete dominance, Sex-linked"),
-                'evolution': ("🧬 Evolution", "• Natural Selection: variation → competition → survival → reproduction\n• Adaptation: traits that improve fitness\n• Speciation: geographic or reproductive isolation\n• Evidence: fossils, homologous structures, DNA\n• Hardy-Weinberg: p² + 2pq + q² = 1"),
-                'ecology': ("🌍 Ecology", "• Food Chain: producer → consumer → decomposer\n• Trophic Levels: 10% energy transfer rule\n• Biomes: tundra, forest, desert, grassland, aquatic\n• Carbon/Nitrogen/Water cycles\n• Biodiversity & conservation"),
-                'sat': ("📖 SAT Strategy", "• Eliminate 3 wrong choices first\n• Reading: find evidence in passage\n• Writing: FANBOYS, semicolons, commas\n• Math: backsolve with answer choices\n• No penalty for guessing — answer everything"),
-                'essay': ("✏️ Essay Structure", "• Intro: hook → context → thesis\n• Body ¶: topic sentence → evidence → analysis → transition\n• Conclusion: restate thesis → broader significance\n• Use specific examples & quotes\n• Proofread for grammar & flow"),
-                'history': ("📜 Key History Concepts", "• Cause & Effect analysis\n• Primary vs Secondary sources\n• Periodization & continuity vs change\n• Comparison across civilizations\n• Historical argumentation & evidence"),
-                'world war': ("📜 World Wars", "• WWI (1914-1918): alliances, assassination of Franz Ferdinand, trench warfare, Treaty of Versailles\n• WWII (1939-1945): Axis vs Allies, Holocaust, D-Day, atomic bombs\n• Causes: nationalism, imperialism, militarism\n• Effects: UN founded, Cold War begins"),
-                'statistics': ("📊 Statistics", "• Mean = Σx / n\n• Median = middle value\n• Mode = most frequent value\n• Std Dev = √(Σ(x-μ)²/n)\n• Normal Distribution: 68-95-99.7 rule"),
-                'geometry': ("📐 Geometry", "• Area circle: πr²  |  Circumference: 2πr\n• Area triangle: ½bh\n• Pythagorean: a² + b² = c²\n• Volume sphere: (4/3)πr³\n• Sum of angles in triangle: 180°"),
-            }
-
-            note_body = None
-
-            # Search knowledge base for matching topic
-            for keyword, (title, content) in knowledge.items():
-                if keyword in topic_lower:
-                    note_body = f"{title}:\n{content}"
-                    break
-
-            # If no match found, generate a structured note from the topic itself
-            if not note_body:
-                if topic_title and len(topic_title) > 2:
-                    note_body = f"📝 {topic_title}:\n• Key definition & overview\n• Main categories or types\n• Important examples & applications\n• Connections to related concepts\n• Review questions to test understanding"
-                else:
-                    note_body = "📝 Study Notes:\n• Key concepts\n• Important formulas\n• Review definitions\n• Practice problems"
-
-            actions.append({
-                "type": "create_note",
-                "text": note_body,
-                "color": color
-            })
-            action_json = json.dumps({"actions": [actions[0]]})
-            generated_text = (
-                f"📌 **Sticky Note Added:** I've created a **{color} sticky note** on your board with your requested notes:\n\n"
-                f"> {note_body}\n\n"
-                f"```json\n{action_json}\n```"
-            )
-
-        # Intent: Start / Control Pomodoro Timer
-        elif context_enabled and any(w in lower for w in ['timer', 'pomodoro', 'focus session', 'clock', 'countdown']):
-            if 'pause' in lower or 'stop' in lower:
-                actions.append({"type": "pause_timer"})
-                action_json = json.dumps({"actions": [{"type": "pause_timer"}]})
-                generated_text = f"⏸ **Pomodoro Paused:** You can resume your session at any time.\n\n```json\n{action_json}\n```"
-            elif 'reset' in lower or 'clear' in lower:
-                actions.append({"type": "reset_timer"})
-                action_json = json.dumps({"actions": [{"type": "reset_timer"}]})
-                generated_text = f"🔄 **Timer Reset:** Chronometer returned to initial duration.\n\n```json\n{action_json}\n```"
-            else:
-                import re
-                mins_match = re.search(r'(\d+)\s*(?:min|m|minute)', lower)
-                minutes = int(mins_match.group(1)) if mins_match else 25
-                actions.append({
-                    "type": "start_timer",
-                    "minutes": minutes
-                })
-                action_json = json.dumps({"actions": [{"type": "start_timer", "minutes": minutes}]})
-                generated_text = (
-                    f"⏱ **Focus Session Started:** Set your Pomodoro chronometer to **{minutes} minutes**!\n\n"
-                    f"Let's dive into deep, uninterrupted study.\n\n"
-                    f"```json\n{action_json}\n```"
-                )
-
-        # Intent: Play YouTube Song / Playlist
-        elif context_enabled and any(w in lower for w in ['play song', 'play track', 'play youtube', 'play music', 'play lofi', 'play mozart', 'play piano', 'play jazz', 'play rain music']) or (context_enabled and lower.startswith('play ') and not 'game' in lower and not 'soundscape' in lower):
-            song_query = prompt
-            for strip_prefix in ['play song:', 'play song', 'play music:', 'play music', 'play youtube:', 'play youtube', 'play track:', 'play track', 'play:', 'play', 'listen to']:
-                if song_query.lower().startswith(strip_prefix):
-                    song_query = song_query[len(strip_prefix):].strip()
-                    break
-            actions.append({
-                "type": "play_youtube",
-                "song": song_query or "lofi study beats",
-                "query": song_query or "lofi"
-            })
-            action_json = json.dumps({"actions": [actions[0]]})
-            generated_text = f"🎵 **Playing Track:** Now streaming **\"{song_query or 'Lofi Study Beats'}\"** via the YouTube player in Tab 1!\n\n```json\n{action_json}\n```"
-
-        # Intent: Create/Schedule Exam
-        elif context_enabled and any(w in lower for w in ['exam', 'midterm', 'final', 'quiz', 'test', 'assessment']) and any(w in lower for w in ['add', 'create', 'schedule', 'set']):
-            exam_title = prompt
-            for strip_prefix in ['add exam:', 'add exam', 'schedule exam:', 'schedule exam', 'create exam:', 'create exam', 'add midterm:', 'schedule midterm:']:
-                if exam_title.lower().startswith(strip_prefix):
-                    exam_title = exam_title[len(strip_prefix):].strip()
-                    break
-            import datetime
-            exam_date = (datetime.date.today() + datetime.timedelta(days=7)).strftime('%Y-%m-%d')
-            actions.append({
-                "type": "create_exam",
-                "title": exam_title or "Exam",
-                "date": exam_date,
-                "time": "09:00",
-                "reward": 250
-            })
-            action_json = json.dumps({"actions": [actions[0]]})
-            generated_text = f"🎯 **Exam Scheduled:** Added **\"{exam_title or 'Exam'}\"** on **{exam_date}** with a **+250 🪙** completion reward! Matching study folder created.\n\n```json\n{action_json}\n```"
-
-        # Intent: Soundscape Audio
-        elif context_enabled and any(w in lower for w in ['rain', 'sound', 'audio', 'soundscape', 'noise', 'brown noise']):
-            actions.append({
-                "type": "set_soundscape",
-                "playing": True,
-                "rain": 0.8,
-                "brown_noise": 0.4
-            })
-            action_json = json.dumps({"actions": [actions[0]]})
-            generated_text = f"🎧 **Soundscape Activated:** Rain set to 80% and Brown Noise to 40% for optimal focus alpha wave states.\n\n```json\n{action_json}\n```"
-
-        # Intent: Theme Change
-        elif context_enabled and ('theme' in lower or any(t in lower for t in ['obsidian', 'cyberpunk', 'cyber theme', 'ocean theme', 'sunset theme', 'forest theme', 'aurora theme', 'rose theme'])):
-            chosen = 'midnight'
-            if 'obsidian' in lower: chosen = 'obsidian'
-            elif 'cyber' in lower or 'cyberpunk' in lower or 'synthwave' in lower or 'neon' in lower: chosen = 'cyber'
-            elif 'ocean' in lower or 'blue' in lower or 'aqua' in lower or 'teal' in lower: chosen = 'ocean'
-            elif 'sunset' in lower or 'orange' in lower or 'warm' in lower: chosen = 'sunset'
-            elif 'forest' in lower or 'green' in lower or 'nature' in lower or 'emerald' in lower: chosen = 'forest'
-            elif 'aurora' in lower or 'northern' in lower: chosen = 'aurora'
-            elif 'rose' in lower or 'pink' in lower or 'berry' in lower: chosen = 'rose'
-            
-            actions.append({"type": "change_theme", "theme": chosen})
-            action_json = json.dumps({"actions": [actions[0]]})
-            generated_text = f"🎨 **Theme Updated:** Switched workspace appearance to **{chosen.capitalize()}**.\n\n```json\n{action_json}\n```"
-
-        # Intent: Features / Help / Capabilities
-        elif not context_enabled and any(w in lower for w in ['feature', 'what can you do', 'what do you do', 'help me', 'actions you can do', 'capabilities', 'hdsfd features', 'guide']):
-            generated_text = (
-                "I can help with academic questions, explanations, essay planning, coding and study strategy. "
-                "Workspace tools and personal data are currently unavailable because \"Share workspace context\" "
-                "is turned off in Settings -> AI Assistant Privacy. Turn it on to let me read your tasks, "
-                "notes, classes and exams and run app commands again."
-            )
-        elif any(w in lower for w in ['feature', 'what can you do', 'what do you do', 'help me', 'actions you can do', 'capabilities', 'hdsfd features', 'guide']):
-            generated_text = (
-                "✨ **HDSFD Workspace Overview & AI Agent Capabilities:**\n\n"
-                "I am your real-time **AI Study Agent**, directly linked with all workspace tools:\n\n"
-                "### 1. ⏱ Focus Sanctuary (Tab 1)\n"
-                "• **Pomodoro Chronometer:** Custom durations (e.g., *\"Start a 25m timer\"*), presets, and pause/reset controls.\n"
-                "• **Soundscape Audio:** Background Rain volume, Brown Noise synthesis, and integrated YouTube player.\n"
-                "• **Zen Mode:** Fullscreen distraction-free focus mode with floating quick-controls.\n\n"
-                "### 2. 📋 Tasks & Calendar (Tab 2)\n"
-                "• **Split-View Workspace:** Interactive dark monthly calendar grid on the left and hierarchical task manager on the right.\n"
-                "• **Direct AI Task Creation:** Say *\"Add task to review chemistry notes due Friday in Chem\"*.\n"
-                "• **Google Tasks Sync:** Instant two-way synchronization with your Google Tasks account.\n\n"
-                "### 3. 📌 Interactive Sticky Notes (Tab 3)\n"
-                "• **Physical Note Board:** Draggable, resizable 3D notes with 5 pastel colors (Yellow, Pink, Blue, Green, Purple).\n"
-                "• **Direct AI Note Creation:** Say *\"Make a blue sticky note with calculus derivative rules\"*.\n"
-                "• **Dual Mode:** Type or switch to vector drawing mode (✏️) to sketch math graphs.\n\n"
-                "### 4. ⚙️ Settings & Themes (Tab 4)\n"
-                "• **Themes:** Midnight, Obsidian, Cyber, and Sunset themes (*\"Change theme to cyber\"*).\n"
-                "• **Google Cloud Backup:** Automatic encrypted backup of your database to Google Drive.\n\n"
-                "Feel free to ask me any study question or command me to control any part of your workspace!"
-            )
-
-        # Intent: Greetings & Conversational Queries
-        elif lower in ['hi', 'hello', 'hey', 'yo', 'good morning', 'good afternoon', 'good evening', 'how are you', 'sup']:
-            if context_enabled:
-                generated_text = (
-                    "👋 **Hello! How can I help with your studies today?**\n\n"
-                    "I can solve math/science problems, summarize concepts, outline essays, or directly manage your workspace:\n\n"
-                    "• 📋 **Tasks:** *\"Add task to study calculus due tomorrow\"*\n"
-                    "• 📌 **Sticky Notes:** *\"Create a sticky note about photosynthesis\"*\n"
-                    "• ⏱ **Pomodoro Timer:** *\"Start a 25m focus timer\"*\n"
-                    "• 🎨 **Themes:** *\"Change theme to obsidian\"*\n"
-                    "• 🕒 **Schedule:** *\"Add AP Calculus to my schedule on Mon/Wed at 9am\"*"
-                )
-            else:
-                generated_text = (
-                    "👋 **Hello! How can I help with your studies today?**\n\n"
-                    "Ask me to explain a concept, solve a problem, plan an essay or build a study strategy. "
-                    "Workspace context is off, so I cannot see or change your tasks, notes, classes or exams."
-                )
-
-        # Intent: Study Techniques & Productivity Advice
-        elif any(w in lower for w in ['how to study', 'study technique', 'active recall', 'spaced repetition', 'feynman', 'memorize', 'focus better', 'procrastination', 'exam prep', 'study routine']):
-            generated_text = (
-                "🎯 **High-Yield Study & Focus Techniques:**\n\n"
-                "1. **Active Recall:** Instead of passive re-reading, close your notes and write out everything you recall from memory (or test with flashcards).\n"
-                "2. **Spaced Repetition:** Review material at increasing intervals (Day 1 → Day 3 → Day 7 → Day 14) to flatten the forgetting curve.\n"
-                "3. **Feynman Technique:** Explain the concept in simple words as if teaching a 10-year-old. Wherever you get stuck, re-read that exact section.\n"
-                "4. **Pomodoro Protocol:** 25-50 min deep work + 5-10 min pure break. No phone/multitasking during sessions.\n"
-                "5. **Interleaving:** Mix different problem types instead of doing 50 of the exact same question."
-            )
-
-        # Intent: Academic Subject Specific Inquiries
-        elif any(w in lower for w in ['mitosis', 'meiosis', 'dna', 'rna', 'cell', 'photosynthesis', 'respiration', 'plant', 'genetics', 'evolution', 'ecology']):
-            if 'mitosis' in lower or 'meiosis' in lower:
-                generated_text = (
-                    "🧬 **Mitosis vs. Meiosis Summary:**\n\n"
-                    "• **Mitosis (PMAT):** Produces 2 identical diploid (2n) somatic cells for growth and repair.\n"
-                    "  - **Prophase:** Chromosomes condense, nuclear envelope dissolves.\n"
-                    "  - **Metaphase:** Chromosomes line up at the equatorial plate (middle).\n"
-                    "  - **Anaphase:** Sister chromatids pulled to opposite poles.\n"
-                    "  - **Telophase:** Nuclear membranes reform; cytokinesis splits cell.\n"
-                    "• **Meiosis:** 2 rounds of division yielding 4 genetically unique haploid (1n) gametes; crossing over occurs in Prophase I."
-                )
-            elif 'photosynthesis' in lower:
-                generated_text = (
-                    "🌱 **Photosynthesis Mechanism:**\n\n"
-                    "\\[6\\text{CO}_2 + 6\\text{H}_2\\text{O} + \\text{light} \\longrightarrow \\text{C}_6\\text{H}_{12}\\text{O}_6 + 6\\text{O}_2\\]\n\n"
-                    "1. **Light Reactions (Thylakoid):** Solar energy splits \\(\\text{H}_2\\text{O}\\), generating \\(\\text{ATP}\\), \\(\\text{NADPH}\\), and releasing \\(\\text{O}_2\\).\n"
-                    "2. **Calvin Cycle (Stroma):** Fixes \\(\\text{CO}_2\\) using \\(\\text{ATP}\\) & \\(\\text{NADPH}\\) into G3P sugar (glucose precursor)."
-                )
-            else:
-                generated_text = (
-                    "🧬 **Core Biological Concept Summary:**\n\n"
-                    "• **Central Dogma:** \\(\\text{DNA} \\xrightarrow{\\text{Transcription}} \\text{mRNA} \\xrightarrow{\\text{Translation}} \\text{Protein}\\)\n"
-                    "• **Cell Energy:** Cellular respiration converts glucose into ATP: \\(\\text{C}_6\\text{H}_{12}\\text{O}_6 + 6\\text{O}_2 \\rightarrow 6\\text{CO}_2 + 6\\text{H}_2\\text{O} + \\sim 32\\text{ ATP}\\)\n"
-                    "• **Structure:** Phospholipid bilayer membrane controls homeostatic transport (diffusion, osmosis, active transport)."
-                )
-
-        # Intent: Math / Formulas / Science
-        elif any(w in lower for w in ['quadratic', 'formula', 'calculus', 'integral', 'derivative', 'physics', 'chemistry', 'algebra', 'sat', 'equation', 'trig', 'pythagorean']):
-            if 'quadratic' in lower:
-                generated_text = (
-                    "📐 **Quadratic Formula & Root Analysis:**\n\n"
-                    "\\[x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\\]\n\n"
-                    "• **Discriminant (\\(\\Delta = b^2 - 4ac\\)):**\n"
-                    "  - \\(\\Delta > 0\\): Two distinct real roots.\n"
-                    "  - \\(\\Delta = 0\\): One repeated real root (parabola vertex on axis).\n"
-                    "  - \\(\\Delta < 0\\): Two complex conjugate solutions.\n"
-                    "• **Vertex Formula:** \\(x_v = -\\frac{b}{2a}\\)"
-                )
-            elif 'derivative' in lower or 'calculus' in lower:
-                generated_text = (
-                    "📈 **Essential Calculus Derivative Rules:**\n\n"
-                    "1. **Power Rule:** \\(\\frac{d}{dx}[x^n] = n x^{n-1}\\)\n"
-                    "2. **Product Rule:** \\((uv)' = u'v + uv'\\)\n"
-                    "3. **Quotient Rule:** \\((\\frac{u}{v})' = \\frac{u'v - uv'}{v^2}\\)\n"
-                    "4. **Chain Rule:** \\(\\frac{d}{dx}[f(g(x))] = f'(g(x)) \\cdot g'(x)\\)\n"
-                    "5. **Exponential:** \\(\\frac{d}{dx}[e^x] = e^x\\), \\(\\frac{d}{dx}[\\ln(x)] = \\frac{1}{x}\\)"
-                )
-            elif 'physics' in lower or 'kinematic' in lower or 'newton' in lower:
-                generated_text = (
-                    "⚡ **Key Physics & Mechanics Equations:**\n\n"
-                    "• **Kinematics:**\n"
-                    "  - \\(v = v_0 + at\\)\n"
-                    "  - \\(\\Delta x = v_0 t + \\frac{1}{2}at^2\\)\n"
-                    "  - \\(v^2 = v_0^2 + 2a\\Delta x\\)\n"
-                    "• **Newton's Laws:** \\(F_{\\text{net}} = m \\cdot a\\), \\(W = m \\cdot g\\)\n"
-                    "• **Energy:** \\(KE = \\frac{1}{2}mv^2\\), \\(PE = mgh\\), \\(W = F \\cdot d \\cdot \\cos\\theta\\)"
-                )
-            elif 'chem' in lower:
-                generated_text = (
-                    "🧪 **Core Chemistry Principles & Gas Laws:**\n\n"
-                    "• **Ideal Gas Law:** \\(PV = nRT\\) (\\(R = 0.0821\\text{ L}\\cdot\\text{atm}/(\\text{mol}\\cdot\\text{K})\\))\n"
-                    "• **Molarity:** \\(M = \\frac{\\text{moles of solute}}{\\text{liters of solution}}\\)\n"
-                    "• **pH Calculation:** \\(\\text{pH} = -\\log[\\text{H}^+]\\), \\(\\text{pH} + \\text{pOH} = 14\\)\n"
-                    "• **Gibbs Free Energy:** \\(\\Delta G = \\Delta H - T\\Delta S\\) (\\(\\Delta G < 0\\) is spontaneous)"
-                )
-            else:
-                generated_text = (
-                    "📐 **Key Mathematical Principles & Methods:**\n\n"
-                    "• **Pythagorean Theorem:** \\(a^2 + b^2 = c^2\\) (right triangles)\n"
-                    "• **Slope-Intercept:** \\(y = mx + b\\) where \\(m = \\frac{y_2 - y_1}{x_2 - x_1}\\)\n"
-                    "• **Distance Formula:** \\(d = \\sqrt{(x_2 - x_1)^2 + (y_2 - y_1)^2}\\)\n"
-                    "• **Logarithm Laws:** \\(\\log(ab) = \\log(a) + \\log(b)\\), \\(\\log(a^k) = k\\log(a)\\)"
-                )
-
-        # General Knowledge & Conceptual Inquiries (Natural Conversational Style)
-        else:
-            clean_q = prompt.strip().rstrip('?').strip()
-            generated_text = (
-                f"📚 **Key Information & Analysis on \"{clean_q}\":**\n\n"
-                f"• **Overview:** When analyzing *{clean_q}*, break down the subject into its foundational components and core definitions.\n"
-                f"• **Key Concepts:** Identify the cause-and-effect relationships, critical variables, and real-world examples.\n"
-                f"• **Practical Study Application:** Test yourself on this topic using active recall or summarize the main takeaways in your own words."
-                + ("\n\n💡 *Tip: You can ask me to create a sticky note summary of this on your board, set a study task, or start a timer!*" if context_enabled else "")
-            )
 
     # Extract structured actions from generated text if present. With workspace
     # access off nothing is executed and any leftover action block is removed so
