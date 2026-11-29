@@ -1486,6 +1486,25 @@
       color: #dc2626;
     }
 
+    /* Existing-note paper colour. Sits just outside the lower-left corner so
+       it never covers the writing surface. */
+    .note-color-btn {
+      position: absolute;
+      bottom: -7px;
+      left: 9px;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      border: 1px solid rgba(0, 0, 0, 0.28);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+      z-index: 22;
+      opacity: 0.55;
+      cursor: pointer;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .phys-post-it:hover .note-color-btn { opacity: 1; }
+    .note-color-btn:hover { transform: scale(1.2); }
+
     /* Bottom Right Resizer Handle */
     .note-resize-handle {
       position: absolute;
@@ -2889,7 +2908,7 @@
     .sticky-pad.is-peeling { display: none; }
     .sticky-pad-sheet {
       position: absolute; inset: 0; border-radius: 3px 3px 18px 3px;
-      background: linear-gradient(135deg, #fef9c3, #fef08a);
+      background: var(--pad-paper, linear-gradient(135deg, #fef9c3, #fef08a));
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
       pointer-events: none;
     }
@@ -2898,8 +2917,8 @@
     .sticky-pad-sheet-c { transform: rotate(1deg) scale(0.992); opacity: 0.88; }
     .sticky-pad-face {
       position: absolute; inset: 0; border-radius: 3px 3px 18px 3px;
-      background: linear-gradient(135deg, #fef9c3 0%, #fef08a 100%);
-      border: 1px solid rgba(180, 140, 20, 0.18);
+      background: var(--pad-paper, linear-gradient(135deg, #fef9c3 0%, #fef08a 100%));
+      border: 1px solid var(--pad-border, rgba(180, 140, 20, 0.18));
       box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28), 0 12px 28px rgba(0, 0, 0, 0.18);
       overflow: hidden;
       transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.18s ease;
@@ -2909,6 +2928,11 @@
       box-shadow: 0 12px 26px rgba(0, 0, 0, 0.36), 0 18px 34px rgba(0, 0, 0, 0.2);
     }
     .sticky-pad:active .sticky-pad-face { transform: scale(0.985); }
+    .sticky-pad-yellow { --pad-paper: linear-gradient(135deg, #fef9c3 0%, #fef08a 100%); --pad-border: rgba(180, 140, 20, 0.18); }
+    .sticky-pad-pink { --pad-paper: linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%); --pad-border: rgba(190, 24, 93, 0.16); }
+    .sticky-pad-blue { --pad-paper: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%); --pad-border: rgba(2, 132, 199, 0.16); }
+    .sticky-pad-green { --pad-paper: linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%); --pad-border: rgba(5, 150, 105, 0.16); }
+    .sticky-pad-purple { --pad-paper: linear-gradient(135deg, #f3e8ff 0%, #e9d5ff 100%); --pad-border: rgba(126, 34, 206, 0.16); }
     .sticky-pad-tape {
       position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
       width: 56px; height: 20px; border-radius: 2px;

@@ -7,6 +7,7 @@ persistence, verifies the signed-in music relay, and confirms the Agent API is
 absent. Every check prints PASS/FAIL; the process exits non-zero on failure.
 """
 
+import hashlib
 import io
 import json
 import os
@@ -57,6 +58,28 @@ def main():
     print("live base:", BASE)
     health = get_json("/api/health", timeout=30)
     check("health 200 + database ok", health.status_code == 200 and health.json().get("database") == "ok", health.text[:120])
+
+    # ---- Deployed build parity: the live files must be the checked-out HEAD ----
+    build = get_json("/api/build", timeout=30)
+    build_data = build.json() if build.headers.get("content-type", "").startswith("application/json") else {}
+    live_hashes = build_data.get("files") if isinstance(build_data.get("files"), dict) else {}
+    expected = {}
+    for name in ("app.py", "index.html", "app.js", "hdsfd-ui.js", "liquid-glass.js"):
+        with open(os.path.join(ROOT, name), "rb") as handle:
+            expected[name] = hashlib.sha256(handle.read()).hexdigest()
+    check(
+        "live build hashes match the repository HEAD",
+        build.status_code == 200 and live_hashes == expected,
+        {"status": build.status_code, "live": live_hashes, "expected": expected},
+    )
+    for route, name in (("/", "index.html"), ("/app.js", "app.js"), ("/hdsfd-ui.js", "hdsfd-ui.js"), ("/liquid-glass.js", "liquid-glass.js")):
+        served = requests.get(BASE + route + "?build=" + SUFFIX, timeout=30)
+        served_hash = hashlib.sha256(served.content).hexdigest()
+        check(
+            f"live {route} serves the HEAD {name}",
+            served.status_code == 200 and served_hash == expected[name],
+            {"status": served.status_code, "live": served_hash, "expected": expected[name]},
+        )
 
     username = "missionqa_api_" + SUFFIX
     password = "MissionQA2026!"

@@ -554,6 +554,20 @@ def health_check():
     }), 200 if db_ok else 503
 
 
+@app.route('/api/build', methods=['GET'])
+def build_info():
+    """Read-only hashes of the files this webapp is actually serving."""
+    files = {}
+    for name in ('app.py', 'index.html', 'app.js', 'hdsfd-ui.js', 'liquid-glass.js'):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+        try:
+            with open(path, 'rb') as handle:
+                files[name] = hashlib.sha256(handle.read()).hexdigest()
+        except OSError:
+            files[name] = None
+    return jsonify({'status': 'success', 'files': files})
+
+
 @app.route('/api/google/status', methods=['GET'])
 def get_google_status():
     # Session-scoped: a username in the query string cannot select another account.

@@ -2,11 +2,16 @@ name: Live browser test
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "full, or baseline to record pre-change glass signatures"
+        required: false
+        default: full
 
 jobs:
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -15,4 +20,10 @@ jobs:
       - run: pip install playwright pillow requests
       - run: python -m playwright install --with-deps chromium
       - name: Run live browser mission checks
-        run: python scripts/live_browser_test.py
+        run: |
+          if [ "${{ github.event.inputs.mode }}" = "baseline" ]; then
+            python scripts/live_mission_sweep.py --write-baseline
+          else
+            python scripts/live_browser_test.py
+            python scripts/live_mission_sweep.py
+          fi

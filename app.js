@@ -1532,9 +1532,9 @@ function renderDarkCalendarGrid() {
   const events = window.googleCalendarEvents || [];
   const tasks = allData.filter(d => d.type === 'task');
   const exams = allData.filter(d => d.type === 'exam_entry');
-  const schedules = allData.filter(d => d.type === 'schedule_entry');
-
-  let cellsHtml = '';
+      // Class timetable lives in Schedule & Status. The month calendar is for
+    // dated exams, tasks, deadlines and Google events only.
+    let cellsHtml = '';
 
   for (let i = 0; i < totalCells; i++) {
     let dayNum = 0;
@@ -1566,8 +1566,6 @@ function renderDarkCalendarGrid() {
 
     const dayExams = exams.filter(ex => ex.date && ex.date === cellDateStr);
 
-    const daySchedules = schedules.filter(s => Array.isArray(s.days) && s.days.includes(dayOfWeekShort));
-
     const dayEvents = events.filter(e => {
       const eStart = (e.start && (e.start.dateTime || e.start.date)) || '';
       return eStart.startsWith(cellDateStr);
@@ -1581,7 +1579,7 @@ function renderDarkCalendarGrid() {
       return t.deadline && t.deadline.startsWith(cellDateStr);
     });
 
-    const totalCount = dayExams.length + daySchedules.length + dayEvents.length + dayTasks.length + dayDeadlines.length;
+    const totalCount = dayExams.length + dayEvents.length + dayTasks.length + dayDeadlines.length;
 
     cellsHtml += `
       <div onclick="openCalendarDayModal('${cellDateStr}')" class="calendar-day-cell glass border border-white/10 rounded-2xl p-2 flex flex-col justify-between cursor-pointer ${isCurrentMonth ? 'text-white' : 'text-white/20'} ${isToday ? 'ring-2 ring-purple-400 bg-purple-500/20' : ''}">
@@ -1594,12 +1592,6 @@ function renderDarkCalendarGrid() {
           ${dayExams.map(ex => `
             <div class="cal-event-chip bg-rose-500/40 text-rose-100 border border-rose-400/50 font-bold" title="Exam: ${escapeHtml(ex.title)}">
               ${hdsfdIcon('target')} ${escapeHtml(ex.title)}
-            </div>
-          `).join('')}
-
-          ${daySchedules.map(s => `
-            <div class="cal-event-chip bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 font-semibold" title="Class: ${escapeHtml(s.title)} (${s.start_time || ''})">
-              ${hdsfdIcon('clock')} ${escapeHtml(s.title)}
             </div>
           `).join('')}
 
@@ -1643,11 +1635,7 @@ function openCalendarDayModal(dateStr) {
   }
 
   if (list) {
-    const dayDateObj = new Date(dateStr + 'T12:00:00');
-    const dayOfWeekShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dayDateObj.getDay()];
-
     const dayExams = allData.filter(d => d.type === 'exam_entry' && d.date === dateStr);
-    const daySchedules = allData.filter(d => d.type === 'schedule_entry' && Array.isArray(d.days) && d.days.includes(dayOfWeekShort));
 
     const events = (window.googleCalendarEvents || []).filter(e => {
       const eStart = (e.start && (e.start.dateTime || e.start.date)) || '';
@@ -1657,8 +1645,8 @@ function openCalendarDayModal(dateStr) {
     const tasks = allData.filter(d => d.type === 'task' && d.due && d.due.startsWith(dateStr));
     const deadlines = allData.filter(d => d.type === 'task' && d.deadline && d.deadline.startsWith(dateStr));
 
-    if (dayExams.length === 0 && daySchedules.length === 0 && events.length === 0 && tasks.length === 0 && deadlines.length === 0) {
-      list.innerHTML = '<p class="text-white/40 text-xs italic text-center py-6">No exams, classes, events or tasks scheduled for this day.</p>';
+    if (dayExams.length === 0 && events.length === 0 && tasks.length === 0 && deadlines.length === 0) {
+      list.innerHTML = '<p class="text-white/40 text-xs italic text-center py-6">No exams, events, tasks or deadlines for this day.</p>';
     } else {
       let html = '';
 
@@ -1676,21 +1664,7 @@ function openCalendarDayModal(dateStr) {
         `;
       });
 
-      // 2. Class Schedules
-      daySchedules.forEach(s => {
-        html += `
-          <div class="glass p-2.5 rounded-xl border border-purple-500/30 flex items-center justify-between text-xs">
-            <div class="flex items-center gap-2">
-              <span class="text-purple-300 font-bold">${hdsfdIcon('clock')} Class:</span>
-              <span class="text-white font-medium">${escapeHtml(s.title)}</span>
-              ${s.location ? `<span class="text-[10px] text-white/40">(${escapeHtml(s.location)})</span>` : ''}
-            </div>
-            <span class="text-[10px] text-purple-200/70 font-mono">${formatTime12h(s.start_time || '09:00')} - ${formatTime12h(s.end_time || '10:15')}</span>
-          </div>
-        `;
-      });
-
-      // 3. Google Events
+      // 2. Google Events
       events.forEach(e => {
         html += `
           <div class="glass p-2.5 rounded-xl border border-sky-500/30 flex items-center justify-between text-xs">
@@ -1703,7 +1677,7 @@ function openCalendarDayModal(dateStr) {
         `;
       });
 
-      // 4. Tasks
+      // 3. Tasks
       tasks.forEach(t => {
         html += `
           <div class="glass p-2.5 rounded-xl border border-purple-500/30 flex items-center justify-between text-xs ${t.completed ? 'opacity-40' : ''}">
@@ -1717,7 +1691,7 @@ function openCalendarDayModal(dateStr) {
         `;
       });
 
-      // 5. Deadlines
+      // 4. Deadlines
       deadlines.forEach(t => {
         html += `
           <div class="glass p-2.5 rounded-xl border border-amber-500/30 flex items-center justify-between text-xs">
@@ -2467,8 +2441,13 @@ let notePhysicsMap = {};
 let pendingDeleteNoteId = null;
 let padPeelActive = false;
 
+const NOTE_COLORS = ['yellow', 'pink', 'blue', 'green', 'purple'];
+const NOTE_COLOR_HEX = {
+  yellow: '#fde047', pink: '#f9a8d4', blue: '#7dd3fc', green: '#6ee7b7', purple: '#d8b4fe'
+};
+
 function setSelectedPostItColor(color) {
-  selectedPostItColor = color;
+  selectedPostItColor = NOTE_COLORS.includes(color) ? color : 'yellow';
   ['yellow', 'pink', 'blue', 'green', 'purple'].forEach(c => {
     const btn = document.getElementById(`color-btn-${c}`);
     if (btn) {
@@ -2476,6 +2455,28 @@ function setSelectedPostItColor(color) {
       else btn.className = `w-5 h-5 rounded-full bg-${c === 'yellow' ? 'yellow-300' : c === 'pink' ? 'pink-300' : c === 'blue' ? 'sky-300' : c === 'green' ? 'emerald-300' : 'purple-300'} hover:opacity-80 transition-all`;
     }
   });
+  // The peel-pad mirrors the paper currently selected, and a note recolour
+  // updates it through this same function.
+  if (typeof activeTab !== 'undefined' && activeTab === 'notes') renderPhysicsPostIts();
+}
+
+function cycleNoteColor(noteId, event) {
+  if (event) { event.preventDefault(); event.stopPropagation(); }
+  const note = allData.find(d => d.id === noteId && d.type === 'note');
+  if (!note) return;
+  const current = NOTE_COLORS.includes(note.color) ? note.color : 'yellow';
+  const next = NOTE_COLORS[(NOTE_COLORS.indexOf(current) + 1) % NOTE_COLORS.length];
+  note.color = next;
+  selectedPostItColor = next;
+  setSelectedPostItColor(next);
+  localStorage.setItem(`hdsfd_data_${currentOwnerKey()}`, JSON.stringify(allData));
+  createData(note);
+}
+
+function noteColorButton(note, isDrawMode) {
+  if (isDrawMode) return '';
+  const color = NOTE_COLORS.includes(note.color) ? note.color : 'yellow';
+  return `<button type="button" onclick="cycleNoteColor('${note.id}', event)" class="note-color-btn" style="background:${NOTE_COLOR_HEX[color]}" title="Change note color" aria-label="Change note color"></button>`;
 }
 
 function addPhysicsPostIt() {
@@ -2554,6 +2555,8 @@ function renderPhysicsPostIts() {
           ${hdsfdIcon('x')}
         </button>
 
+        ${noteColorButton(note, isDrawMode)}
+
         <!-- Bottom Right Corner: Smooth Resize Corner -->
         <div class="note-resize-handle" onpointerdown="initNoteResize('${note.id}', event)" title="Drag corner to resize">
           <span class="text-[10px] text-black/35 font-bold select-none">⤡</span>
@@ -2603,7 +2606,7 @@ function renderPhysicsPostIts() {
         <div
           id="infinite-sticky-stack"
           onpointerdown="initPadPeelDrag(event)"
-          class="sticky-pad group ${padPeelActive ? 'is-peeling' : ''}"
+          class="sticky-pad group sticky-pad-${NOTE_COLORS.includes(selectedPostItColor) ? selectedPostItColor : 'yellow'} ${padPeelActive ? 'is-peeling' : ''}"
           style="width:175px;height:175px;margin:6px"
           title="New sticky note"
         >
@@ -4192,10 +4195,8 @@ function applyAIProModeState() {
 function setAIProMode(enabled) {
   localStorage.setItem(AI_PRO_MODE_KEY, enabled ? 'on' : 'off');
   applyAIProModeState();
-  if (enabled) {
-    // Load the script only; no auth call, so no popup until a message is sent.
-    ensurePuterLoaded();
-  }
+  // Do not load Puter here. The script is only requested when the user actually
+  // sends a message, so enabling the toggle alone makes no third-party request.
 }
 
 function toggleAIProMode() {
@@ -4520,7 +4521,12 @@ async function sendGeminiAgentMessage(optPrompt) {
     // Part 3: Pro Cloud Mode (Puter.js) runs first when the user opted in.
     if (aiProModeEnabled()) {
       setThinkingText('Puter Pro is thinking…');
-      const loaded = await ensurePuterLoaded();
+      // A blocked/aborted third-party script must not hold the chat forever.
+      const loaded = await withTimeout(
+        ensurePuterLoaded(),
+        10000,
+        'Puter script did not load'
+      ).catch(() => false);
       if (loaded) {
         try {
           const messages = buildBrowserMessages(
