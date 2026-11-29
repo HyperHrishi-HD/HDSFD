@@ -20,6 +20,7 @@ PA_USER = os.environ.get("PA_USERNAME", "HDSFD")
 PA_DOMAIN = os.environ.get("PA_DOMAIN", "HDSFD.pythonanywhere.com")
 PA_TOKEN = (os.environ.get("PA_API_TOKEN") or "").strip()
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
 FAILS = []
 SUFFIX = str(int(time.time()))
