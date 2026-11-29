@@ -68,7 +68,9 @@ def main():
         browser = playwright.chromium.launch(**launch)
 
         # ---------- desktop Settings glass ----------
-        desktop = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+        desktop = browser.new_context(
+            viewport={"width": 1440, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
         page = desktop.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(4500)
@@ -100,6 +102,7 @@ def main():
                 device_scale_factor=1,
                 is_mobile=True,
                 has_touch=True,
+                service_workers="block",
             )
             page = context.new_page()
             page.goto(BASE, wait_until="domcontentloaded")
@@ -175,7 +178,9 @@ def main():
             context.close()
 
         # ---------- guest music: the YouTube iframe stays invisible ----------
-        guest = browser.new_context(viewport={"width": 1280, "height": 900}, device_scale_factor=1)
+        guest = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
         page = guest.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(3000)
@@ -211,6 +216,7 @@ def main():
             device_scale_factor=1,
             is_mobile=True,
             has_touch=True,
+            service_workers="block",
         )
         page = context.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
@@ -259,7 +265,9 @@ def main():
         context.close()
 
         # ---------- password account: themes and music ----------
-        context = browser.new_context(viewport={"width": 1280, "height": 900}, device_scale_factor=1)
+        context = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
         context.add_init_script(
             f"""localStorage.setItem('hdsfd_auth_token', {token!r});
                 localStorage.setItem('hdsfd_auth_user', {username!r});

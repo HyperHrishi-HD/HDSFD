@@ -183,16 +183,25 @@ def settings_light_themes(page):
               const outer = document.querySelector('#tab-settings > .glass-card');
               const inner = document.querySelector('#tab-settings > .glass-card > .glass');
               const rect = el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
-              return {outer: rect(outer), inner: rect(inner), blur: getComputedStyle(outer).backdropFilter};
+              const style = getComputedStyle(inner);
+              return {outer: rect(outer), inner: rect(inner), blur: style.backdropFilter,
+                      background: style.backgroundColor, shadow: style.boxShadow};
             }"""
         )
         outer = rgb_sample(page, boxes["outer"])
         inner = rgb_sample(page, boxes["inner"])
         diff = sum(abs(int(a) - int(b)) for a, b in zip(outer, inner)) / 3.0
+        inner_alpha = boxes["background"].replace(" ", "")
+        no_second_layer = (
+            boxes["blur"] in ("none", "")
+            and boxes["shadow"] == "none"
+            and ("0)" in inner_alpha or "0.0" in inner_alpha)
+        )
         check(
             f"desktop Settings glass under theme-{theme} matches its card",
-            diff <= 12,
-            {"outer": outer, "inner": inner, "diff": round(diff, 1), "blur": boxes["blur"]},
+            diff <= 12 and no_second_layer,
+            {"outer": outer, "inner": inner, "diff": round(diff, 1), "innerBlur": boxes["blur"],
+             "innerBackground": boxes["background"], "innerShadow": boxes["shadow"]},
         )
 
 
@@ -425,7 +434,7 @@ def ai_fallback_checks(browser):
 
 
 def music_different_track(browser, token, username, expires):
-    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    context = browser.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
     context.add_init_script(
         f"""localStorage.setItem('hdsfd_auth_token', {token!r});
             localStorage.setItem('hdsfd_auth_user', {username!r});
@@ -509,7 +518,9 @@ def main():
             launch["channel"] = os.environ["PLAYWRIGHT_CHANNEL"]
         browser = playwright.chromium.launch(**launch)
 
-        context = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+        context = browser.new_context(
+            viewport={"width": 1440, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
         page = context.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(3500)
