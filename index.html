@@ -2511,6 +2511,16 @@
       color: var(--reskin-text-soft) !important;
     }
 
+    /* Settings stacks many small glass rows inside one glass card. The outer
+       card already owns the tint, blur and specular sheen; each inner row used
+       to add a second white fill and a second sheen on top, which is why this
+       page read paler than the same glass everywhere else. Keep the outer
+       card as the single glass layer and flatten its inner rows to borders. */
+    #tab-settings .glass-card .glass {
+      background: rgba(255, 255, 255, 0.018) !important;
+    }
+    #tab-settings .glass-card .glass::before { opacity: 0 !important; }
+
     #tab-settings { max-width: 960px; gap: 20px; }
     #tab-settings > .glass-card { padding: 24px; }
     #tab-focus .grid { gap: 20px; }
@@ -2744,6 +2754,27 @@
       #tab-settings .reskin-metric { min-height: 86px; padding: 12px !important; }
       #tab-settings .reskin-metric > span:not(:first-child) { font-size: 24px !important; }
       #dashboard .task-card, #schedule-cards-list > .glass { padding-left: 6px !important; padding-right: 6px !important; }
+
+      /* Phones: keep every touch control comfortably tappable without moving
+         any desktop geometry. The header badges grow their hit area only. */
+      #global-sync-badge, #google-status-badge { position: relative; }
+      #global-sync-badge::after, #google-status-badge::after {
+        content: ''; position: absolute; inset: -7px; border-radius: 999px;
+      }
+      #color-btn-yellow, #color-btn-pink, #color-btn-blue,
+      #color-btn-green, #color-btn-purple { width: 28px !important; height: 28px !important; position: relative; }
+      #note-color-picker button::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
+      #gemini-agent-send-btn { width: 38px !important; height: 38px !important; }
+      #calendar-header-actions button { min-height: 36px; }
+
+      /* A drag that starts on a note must still scroll the board vertically.
+         Horizontal movement remains available to drag the note. */
+      .phys-post-it { touch-action: pan-y; }
+
+      /* Keep the sticky board a bounded, scrollable surface on phones instead
+         of letting a pile of notes stretch the page. */
+      #notes-workspace-panel { height: clamp(300px, 52dvh, 420px); min-height: 300px; }
+      #notes-canvas-arena { min-height: 0; }
     }
 
     /* Guest embed fallback: only shown when the YouTube embed stays silent. */
@@ -3664,7 +3695,7 @@
                     </button>
                   </div>
                 </div>
-                <div class="flex items-center gap-1 sm:gap-2">
+                <div id="calendar-header-actions" class="flex items-center gap-1 sm:gap-2">
                   <button id="schedule-add-btn" onclick="openAddScheduleModal()" class="hidden text-[9px] sm:text-[10px] bg-purple-500/30 text-purple-200 border border-purple-500/40 px-2 sm:px-3 py-1 rounded-xl font-bold hover:bg-purple-500/50 transition-all flex items-center gap-1 active:scale-95">
                     <span><svg class="hdsfd-icon"><use href="#i-plus"></use></svg></span><span>Add Class</span>
                   </button>
@@ -4231,9 +4262,9 @@
                   <div class="text-xs text-white/70">Signed in as <b id="school-account-name" class="text-purple-300"></b></div>
                   <button onclick="hdsfdLogout()" class="bg-rose-500/20 text-rose-200 border border-rose-500/30 px-3 py-1.5 rounded-lg text-[10px] font-bold hover:bg-rose-500/30 transition-all">Sign Out</button>
                 </div>
-                <p class="text-[10px] text-white/50">Import a school calendar (.ics) or assignments (.csv). File stays on your device until uploaded; no school passwords are ever collected.</p>
+                <p class="text-[10px] text-white/50">Import a PDF schedule, a school calendar (.ics), assignments (.csv), plain text or DOCX. File stays on your device until uploaded; no school passwords are ever collected.</p>
                 <div class="flex flex-wrap items-center gap-2">
-                  <input id="school-import-file" type="file" accept=".ics,.csv,text/calendar,text/csv" class="text-[10px] text-white/60 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[10px] file:font-bold file:bg-purple-500/20 file:text-purple-200 file:cursor-pointer">
+                  <input id="school-import-file" type="file" accept=".pdf,.ics,.csv,.txt,.docx,application/pdf,text/calendar,text/csv,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="text-[10px] text-white/60 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[10px] file:font-bold file:bg-purple-500/20 file:text-purple-200 file:cursor-pointer">
                   <button onclick="schoolImportFile()" class="bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 px-3 py-2 rounded-xl text-xs font-bold hover:bg-emerald-500/30 transition-all">Import</button>
                 </div>
               </div>

@@ -34,6 +34,8 @@ RUNTIME_FILES = (
     "music_relay.json",
     "backend/__init__.py",
     "backend/school_connect.py",
+    "backend/school_import_framework.py",
+    "vendor/pypdf.zip",
     "vendor/quick-liquid/index.mjs",
     "vendor/quick-liquid/chunk-4TLGP4GF.mjs",
 )

@@ -60,6 +60,12 @@
     if (!(el instanceof HTMLElement)) return;
     if (el.dataset.ql === 'off' || engines.has(el)) return;
     if (!el.isConnected || !el.offsetWidth || !el.offsetHeight) return;
+    // Settings nests many small glass rows inside one huge glass card. Running
+    // the QuickLiquid lens on the card and again on every row stacked a second
+    // tint/refraction layer, so the page read paler than every other surface.
+    // This tab keeps the existing CSS glass (same tint, opacity and 18px blur as
+    // the Task/Notes cards); every other page keeps the engine exactly as-is.
+    if (el.closest('#tab-settings')) return;
 
     const width = el.offsetWidth;
     const height = el.offsetHeight;

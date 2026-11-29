@@ -549,8 +549,8 @@ function loadUserStatsFromServer() {
           const merged = Array.from(new Set([...localUpgrades, ...stats.upgrades]));
           localStorage.setItem('hdsfd_upgrades', JSON.stringify(merged));
 
-          if (stats.upgrades.includes('cosmic_claimed') && googleAccount) {
-            localStorage.setItem('hdsfd_cosmic_claimed_' + googleAccount, 'true');
+          if (stats.upgrades.includes('cosmic_claimed')) {
+            localStorage.setItem('hdsfd_cosmic_claimed_' + statsUser, 'true');
           }
           if (stats.upgrades.includes('crown_claimed')) {
             localStorage.setItem('hdsfd_has_crown', 'true');
@@ -3449,6 +3449,12 @@ function currentOwnerKey() {
   return hdsfdSessionUser() || googleAccount || userName || 'Guest';
 }
 
+// Any real account unlocks the non-Google app features. Google is only needed
+// for the features that literally call a Google API (Drive, Tasks, Calendar).
+function hdsfdAccountActive() {
+  return !!(hdsfdSessionUser() || googleAccount);
+}
+
 async function hdsfdLogin() {
   const userEl = document.getElementById('school-login-username');
   const passEl = document.getElementById('school-login-password');
@@ -3566,7 +3572,7 @@ async function schoolImportFile() {
   }
   if (!fileEl || !fileEl.files || !fileEl.files[0]) {
     resultEl.classList.remove('hidden');
-    resultEl.innerHTML = '<span class="text-amber-300">Choose a .ics or .csv file to import.</span>';
+    resultEl.innerHTML = '<span class="text-amber-300">Choose a PDF, .ics, .csv, .txt or .docx file to import.</span>';
     return;
   }
   const file = fileEl.files[0];
@@ -3625,9 +3631,12 @@ async function loadGeminiChatHistory() {
   const userBadge = document.getElementById('gemini-user-email-text');
   const currentOwner = currentOwnerKey();
   if (userBadge) {
-    const userLabel = googleAccountName || userName || 'Guest (Offline)';
-    userBadge.textContent = googleAccount ? userLabel : 'Guest (Offline)';
-    userBadge.title = googleAccount ? `Connected: ${googleAccount}` : 'Guest Mode';
+    const passwordUser = hdsfdSessionUser();
+    const userLabel = googleAccountName || passwordUser || userName || 'Guest (Offline)';
+    userBadge.textContent = (googleAccount || passwordUser) ? userLabel : 'Guest (Offline)';
+    userBadge.title = googleAccount
+      ? `Connected: ${googleAccount}`
+      : (passwordUser ? `Connected: ${passwordUser}` : 'Guest Mode');
   }
 
   if (!hdsfdSessionUser()) {
@@ -4573,6 +4582,20 @@ async function sendGeminiAgentMessage(optPrompt) {
 
 document.addEventListener('DOMContentLoaded', () => {
   applyAIProModeState();
+  // On phones the assistant sits below the notes board, so opening the
+  // on-screen keyboard can leave the focused input under the fixed nav. Recentre
+  // it whenever it gains focus or the visual viewport shrinks for the keyboard.
+  const agentInput = document.getElementById('gemini-agent-input');
+  if (agentInput) {
+    const revealAgentInput = () => {
+      if (document.activeElement !== agentInput) return;
+      agentInput.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    };
+    agentInput.addEventListener('focus', () => setTimeout(revealAgentInput, 320));
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => setTimeout(revealAgentInput, 120));
+    }
+  }
 });
 
 // ===== REAL-TIME AGENT ACTION EXECUTOR =====
@@ -4581,7 +4604,7 @@ function executeAgentAction(action) {
   // must never mutate the workspace, even if a stale response contains actions.
   if (!aiContextEnabled()) return;
   if (!action || !action.type) return;
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
 
  console.log(' Gemini Agent Executing Action:', action);
 
@@ -5482,23 +5505,9 @@ function musicGuestHost() {
   return host;
 }
 
-// Signed in, playback is ad-free audio, and the official embed is only the
-// recovery player when the relay is unavailable. That recovery player stays a
-// real, visible player exactly as before, so signing in changes nothing.
-function musicEmbedStageShow() {
-  const stage = document.getElementById('music-embed-stage');
-  if (!stage) return;
-  const item = musicState.current;
-  const open = document.getElementById('music-embed-open-top');
-  if (open && item) open.href = item.url || `https://www.youtube.com/watch?v=${item.id}`;
-  const state = document.getElementById('music-embed-state');
-  if (state) {
-    state.textContent = 'YouTube player';
-    state.classList.remove('is-ad');
-  }
-  stage.classList.remove('hidden');
-}
-
+// The official player is audio-only everywhere. Its iframe lives in an
+// invisible host for guests and for the signed-in relay recovery player, so a
+// video frame is never shown — not while loading, playing, or failing over.
 function musicEmbedStageHide() {
   const stage = document.getElementById('music-embed-stage');
   if (stage) stage.classList.add('hidden');
@@ -5700,11 +5709,8 @@ function musicEmbedPlay(item, label, lowQuality) {
     } catch (e) { /* noop */ }
   }
 
-  // Guests never see a video; their engine lives in the invisible host. A
-  // signed-in recovery player is visible, inside the sheet, as it always was.
-  const guest = musicGuestMode();
-  if (guest) musicEmbedStageHide();
-  else musicEmbedStageShow();
+  // No visible embed, in any tier: the iframe stays in the invisible host.
+  musicEmbedStageHide();
 
   if (!musicEmbedFrame) {
     const frame = document.createElement('iframe');
@@ -5713,9 +5719,7 @@ function musicEmbedPlay(item, label, lowQuality) {
     frame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
     frame.setAttribute('allowfullscreen', '');
     frame.style.cssText = 'display:block;width:100%;height:100%;border:0;';
-    const screen = guest ? null : document.getElementById('music-embed-screen');
-    if (screen) screen.insertBefore(frame, screen.firstChild);
-    else musicGuestHost().appendChild(frame);
+    musicGuestHost().appendChild(frame);
     musicEmbedFrame = frame;
     frame.addEventListener('load', () => musicEmbedHandshake(frame));
   }
@@ -8759,9 +8763,10 @@ function setTheme(theme) {
     normalized = 'midnight';
   }
 
-  // Theme Locking for Non-Signed-In Users
-  if (normalized !== 'midnight' && !googleAccount && !localStorage.getItem('hdsfd_theme_unlocked_override')) {
- showInAppNotification(' Sign in with Google to unlock all 8 fluid gradient themes + get 200 Free Coins!');
+  // Theme Locking for Non-Signed-In Users. A password account unlocks the
+  // same themes as a Google account; only the signed-out state is locked.
+  if (normalized !== 'midnight' && !hdsfdAccountActive() && !localStorage.getItem('hdsfd_theme_unlocked_override')) {
+ showInAppNotification(' Sign in with Google or your HDSFD username to unlock all 8 fluid gradient themes + get 200 Free Coins!');
     return;
   }
 
@@ -9186,11 +9191,30 @@ function buyStreakShield() {
 
 // 7. Cosmic Theme Key Action
 function handleThemeKeyAction() {
-  if (googleAccount) {
- showInAppNotification(' All premium fluid themes are already unlocked with your connected Google account!');
-  } else {
-    connectGoogleAccount();
+  if (!hdsfdAccountActive()) {
+    showInAppNotification(' Sign in with Google or your HDSFD username to unlock all 8 themes + get 200 coins.');
+    const login = document.getElementById('school-login-username');
+    if (login) {
+      login.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      login.focus();
+    }
+    return;
   }
+  const owner = currentOwnerKey();
+  const claimKey = 'hdsfd_cosmic_claimed_' + owner;
+  const localUpgrades = JSON.parse(localStorage.getItem('hdsfd_upgrades') || '[]');
+  if (localStorage.getItem(claimKey) === 'true' || localUpgrades.includes('cosmic_claimed')) {
+    showInAppNotification(' All premium fluid themes are already unlocked on this account!');
+    updateShopCardsUI();
+    return;
+  }
+  localStorage.setItem(claimKey, 'true');
+  localUpgrades.push('cosmic_claimed');
+  localStorage.setItem('hdsfd_upgrades', JSON.stringify(localUpgrades));
+  awardActivityCoins(200, ' Cosmic Theme Key & account bonus');
+  syncUserStatsToServer();
+  updateShopCardsUI();
+ showInAppNotification(' All 8 fluid gradient themes unlocked · +200 coins!');
 }
 
 // 8. YouTube Subscription Verification Flow (Zen Master Crown)
@@ -9363,12 +9387,15 @@ function updateShopCardsUI() {
   // 7. Theme Key
   const themeBtn = document.getElementById('buy-theme-btn');
   if (themeBtn) {
-    if (googleAccount) {
+    const owner = currentOwnerKey();
+    const claimed = localStorage.getItem('hdsfd_cosmic_claimed_' + owner) === 'true'
+      || JSON.parse(localStorage.getItem('hdsfd_upgrades') || '[]').includes('cosmic_claimed');
+    if (hdsfdAccountActive() && claimed) {
       themeBtn.textContent = 'Unlocked (+200 coins claimed)';
       themeBtn.className = 'mt-2.5 bg-purple-500/40 text-purple-200 border border-purple-400 px-2.5 py-1.5 rounded-lg text-[10px] font-bold cursor-default opacity-80';
       themeBtn.disabled = true;
     } else {
-      themeBtn.textContent = 'Sign in (+200 coins)';
+      themeBtn.textContent = hdsfdAccountActive() ? 'Claim (+200 coins)' : 'Sign in (+200 coins)';
       themeBtn.className = 'mt-2.5 bg-purple-500/20 text-purple-200 border border-purple-500/30 px-2.5 py-1.5 rounded-lg text-[10px] font-bold hover:bg-purple-500/30 active:scale-95 transition-all';
       themeBtn.disabled = false;
     }

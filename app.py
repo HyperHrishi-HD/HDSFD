@@ -70,6 +70,11 @@ except ImportError:
         validate_source_payload,
     )
 
+try:
+    from backend.school_import_framework import convert_upload
+except ImportError:
+    from school_import_framework import convert_upload
+
 # Load-balanced Gemini API key pool from private secrets_config.json or environment variables
 GEMINI_KEY_POOL = []
 
@@ -621,6 +626,15 @@ def school_import_input():
         if upload:
             content = upload.read()
             filename = upload.filename or ''
+            # The single conversion seam: PDF/DOCX/text uploads become the CSV
+            # the existing importer already consumes. CSV/ICS are returned
+            # unchanged by the framework, so old imports behave exactly as
+            # before and the parser/persistence below is untouched.
+            converted = convert_upload(filename, content)
+            if converted['source_format'] in ('pdf', 'txt', 'docx'):
+                payload = dict(payload)
+                payload['format'] = converted['format']
+                return converted['format'], converted['content'], payload
             import_format = clean_text(payload.get('format'), 10).lower() or (
                 'ics' if filename.lower().endswith('.ics') else 'csv'
             )
