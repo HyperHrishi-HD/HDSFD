@@ -3676,7 +3676,20 @@ async function loadGeminiChatHistory() {
 function renderGeminiDefaultGreeting() {
   const stream = document.getElementById('gemini-agent-chat-stream');
   if (!stream) return;
-  stream.innerHTML = '';
+  // A blank panel reads as broken on a first visit. Show what the assistant can
+  // do and route the chips through the same prompt-prefix flow as the quick
+  // action bar, so nothing sends until the user presses Enter or Send.
+  stream.innerHTML = `
+    <div class="hdsfd-ai-empty">
+      <div class="hdsfd-ai-empty-mark" aria-hidden="true">${hdsfdIcon('sparkles')}</div>
+      <div class="hdsfd-ai-empty-title">Your study assistant is ready</div>
+      <p class="hdsfd-ai-empty-copy">Ask a question, or start with one of these.</p>
+      <div class="hdsfd-ai-empty-chips">
+        <button type="button" onclick="setAgentPromptPrefix('Add a task: ')">Plan a task</button>
+        <button type="button" onclick="setAgentPromptPrefix('Start a focus timer for: 25m')">Start a focus timer</button>
+        <button type="button" onclick="setAgentPromptPrefix('Create a sticky note: ')">Capture a note</button>
+      </div>
+    </div>`;
 }
 
 function renderGeminiChatMessages() {
