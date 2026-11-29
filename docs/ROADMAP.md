@@ -2,6 +2,10 @@
 
 **Date:** 2026-09-27 · **Direction source:** the project vision statement.
 
+> **Next mission of record:** [`NEXT_MISSION.md`](NEXT_MISSION.md) — themes overhaul, tree
+> upgrade, coin economy and the full everything-audit, queued for winter break. This roadmap
+> below is the historical phase plan that got the app to its current state.
+
 **Direction:** PythonAnywhere is the only host. No Vercel. No Oracle. GitHub is published as a scrubbed public template. Everything works again — and better. Google auth fully restored. Work proceeds phase by phase; each phase ends in a commit that can be reviewed. This file is the plan of record.
 
 ## Locked decisions (confirmed by user 2026-09-27)

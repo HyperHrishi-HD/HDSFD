@@ -175,6 +175,16 @@ The `relay/` directory contains a Cloudflare Worker that resolves audio and prox
 
 ---
 
+## 🧭 Next mission
+
+The queued winter-break work lives in [`docs/NEXT_MISSION.md`](docs/NEXT_MISSION.md): the theme
+system overhaul (re-colour the whole UI, not just the background), the tree growth/visual
+upgrade, the coin-economy balance pass, and the full everything-audit. It is written as an
+executable plan with scope, acceptance checks and open questions, and it is intentionally
+**not** started yet.
+
+---
+
 ## 👨‍💻 Creator
 
 Built by [HyperHrishi HD](https://www.youtube.com/@HyperHrishiHD?sub_confirmation=1).
