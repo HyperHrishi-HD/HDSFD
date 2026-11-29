@@ -529,9 +529,11 @@ def main():
         if os.path.exists(BASELINE_PATH):
             with open(BASELINE_PATH, "r", encoding="utf-8") as handle:
                 baseline = json.load(handle)
+            page.mouse.move(0, 0)
             page.evaluate("switchTab('focus')")
             page.wait_for_timeout(600)
             current_dashboard = signature_with_pixel(page, "#tab-focus .glass-card")
+            page.mouse.move(0, 0)
             page.evaluate("switchTab('tasks-notes')")
             page.wait_for_timeout(600)
             current_tasks = signature_with_pixel(page, "#calendar-panel")
