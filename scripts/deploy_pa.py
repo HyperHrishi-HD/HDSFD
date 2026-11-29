@@ -31,6 +31,8 @@ RUNTIME_FILES = (
     "icon-192.png",
     "icon-512.png",
     "requirements.txt",
+    # Local-only relay config is gitignored. When it is absent from a CI
+    # checkout, leave the live copy untouched rather than failing the deploy.
     "music_relay.json",
     "backend/__init__.py",
     "backend/school_connect.py",
@@ -77,6 +79,9 @@ def main():
     for rel_path in files:
         local_path = os.path.join(ROOT_DIR, rel_path)
         if not os.path.exists(local_path):
+            if rel_path == "music_relay.json":
+                print(f"skipped optional local config: {rel_path}")
+                continue
             sys.exit(f"Missing local file: {rel_path}")
         with open(local_path, "rb") as handle:
             payload = handle.read()
