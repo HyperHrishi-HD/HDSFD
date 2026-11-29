@@ -6,11 +6,7 @@ compatibility_date = "2026-11-01"
 [observability]
 enabled = true
 
-# Cross-isolate cache for search results only. Player URLs and visitor identities
-# are isolate memory, so a play does not write KV. Optional: with the binding
-# removed the relay still works, just per isolate.
+# This Worker is stateless: no KV binding. Player URLs, visitor identities and
+# search results are isolate memory, so no request can write KV.
 # Deploy with:  npx wrangler deploy
 # Then set HDSFD_MUSIC_RELAY to the printed workers.dev URL.
-[[kv_namespaces]]
-binding = "RELAY_CACHE"
-id = "21e3227876b84d90968b0a22d2f5e2c8"

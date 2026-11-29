@@ -8,15 +8,6 @@ var ytInitialData = {"contents":{"twoColumnSearchResultsRenderer":{"primaryConte
 ]}}]}}}}};
 </script></body></html>`;
 
-function hashString(value) {
-  let hash = 5381;
-  const text = String(value);
-  for (let index = 0; index < text.length; index += 1) {
-    hash = ((hash << 5) + hash + text.charCodeAt(index)) | 0;
-  }
-  return (hash >>> 0).toString(36);
-}
-
 let searchCalls = 0;
 globalThis.fetch = async (url) => {
   const target = String(url);
@@ -27,48 +18,37 @@ globalThis.fetch = async (url) => {
   throw new Error('unexpected fetch: ' + target);
 };
 
-const store = new Map();
-const kv = {
-  async get(key) { return store.has(key) ? store.get(key) : null; },
-  async put(key, value) { store.set(key, value); },
-  async delete(key) { store.delete(key); },
+// A poisoned binding proves the relay never reaches for KV, even if one is
+// accidentally left attached to the deployed script.
+let kvAccesses = 0;
+const env = {
+  RELAY_CACHE: {
+    async get() { kvAccesses += 1; throw new Error('KV must not be read'); },
+    async put() { kvAccesses += 1; throw new Error('KV must not be written'); },
+    async delete() { kvAccesses += 1; throw new Error('KV must not be deleted'); },
+  },
 };
-const pending = [];
-const ctx = { waitUntil(promise) { pending.push(Promise.resolve(promise)); } };
-
-// Pre-seed the shared cache the way another isolate would have left it.
-const seeded = [{
-  id: 'zzzzzzzzzzz',
-  title: 'Seeded Track',
-  channel: 'Seeded',
-  duration: '2:00',
-  seconds: 120,
-  views: '1M views',
-  live: false,
-  thumbnail: 'https://i.ytimg.com/vi/zzzzzzzzzzz/mqdefault.jpg',
-  url: 'https://www.youtube.com/watch?v=zzzzzzzzzzz',
-}];
-store.set('search:v1:' + hashString('cached query:14'), JSON.stringify({
-  results: seeded,
-  expires: Date.now() + 15 * 60 * 1000,
-}));
 
 const worker = (await import('../relay/worker.js')).default;
-const call = (path, init) => worker.fetch(new Request('https://relay.example' + path, init), { RELAY_CACHE: kv }, ctx);
+const call = (path, init) => worker.fetch(new Request('https://relay.example' + path, init), env);
 
-// 1. A seeded KV entry answers without touching YouTube.
+// 1. A cold search goes to YouTube and returns the parsed result.
 let response = await call('/api/search?q=cached%20query');
 let body = await response.json();
 assert.equal(response.status, 200);
-assert.equal(body.cached, 'kv');
-assert.equal(body.results[0].id, 'zzzzzzzzzzz');
-assert.equal(searchCalls, 0);
+assert.equal(response.headers.get('X-HDSFD-Cache'), 'miss');
+assert.equal(body.status, 'success');
+assert.equal(body.results.length, 1);
+assert.equal(body.results[0].id, 'dQw4w9WgXcQ');
+assert.equal(searchCalls, 1);
 
-// 2. The isolate remembers it after the first read.
+// 2. The isolate remembers it; no second YouTube call and no KV.
 response = await call('/api/search?q=cached%20query');
 body = await response.json();
+assert.equal(response.status, 200);
 assert.equal(body.cached, 'isolate');
-assert.equal(searchCalls, 0);
+assert.equal(response.headers.get('X-HDSFD-Cache'), 'isolate');
+assert.equal(searchCalls, 1);
 
 // 3. A live search parses ytInitialData, drops live entries and duplicates.
 response = await call('/api/search?q=never%20gonna');
@@ -81,9 +61,7 @@ assert.equal(body.results[0].title, 'Rick Astley - Never Gonna Give You Up');
 assert.equal(body.results[0].channel, 'Rick Astley');
 assert.equal(body.results[0].seconds, 213);
 assert.equal(body.results[0].views, '1.6B views');
-assert.equal(searchCalls, 1);
-await Promise.all(pending);
-assert.equal(store.size, 2, 'live result should be written back to KV');
+assert.equal(searchCalls, 2);
 
 // 4. POST body and a lower limit both work.
 response = await call('/api/search', {
@@ -94,12 +72,12 @@ response = await call('/api/search', {
 body = await response.json();
 assert.equal(response.status, 200);
 assert.equal(body.query, 'another query');
-assert.equal(searchCalls, 2);
+assert.equal(searchCalls, 3);
 
 // 5. Missing query is a 400, not a YouTube call.
 response = await call('/api/search');
 assert.equal(response.status, 400);
-assert.equal(searchCalls, 2);
+assert.equal(searchCalls, 3);
 
 // 6. Wrong method is a 405.
 response = await call('/api/search?q=x', { method: 'PUT' });
@@ -113,11 +91,13 @@ assert.equal(response.status, 502);
 assert.equal(body.status, 'error');
 assert.deepEqual(body.results, []);
 
-// 8. Health still advertises the new route.
+// 8. Health advertises the new route and version.
 globalThis.fetch = async () => { throw new Error('health must not fetch'); };
 response = await call('/api/health');
 body = await response.json();
 assert.equal(body.status, 'ok');
+assert.equal(body.version, '1.2.0');
 assert.ok(body.routes.some(route => route.includes('/api/search')));
+assert.equal(kvAccesses, 0, 'the relay must not touch KV');
 
-console.log('MUSIC_RELAY_SEARCH_OK', JSON.stringify({ searchCalls, kvKeys: store.size }));
+console.log('MUSIC_RELAY_SEARCH_OK', JSON.stringify({ searchCalls, kvAccesses }));

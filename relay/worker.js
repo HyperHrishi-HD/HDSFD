@@ -11,15 +11,14 @@
  *   GET|POST /api/search?q=<query>&limit=14
  *     YouTube video search (title, channel, duration, views) from the Worker's own
  *     egress. Hosts that cannot reach youtube.com use this for search, trending and
- *     radio; results are cached in KV for 15 minutes, and only the first miss for a
- *     query writes (bounded per isolate per day).
+ *     radio; results are cached in isolate memory for 10 minutes.
  *   GET /api/health
  *
- * KV write policy: player resolves and visitor identities are isolate-memory only;
- * they never write KV. The only KV writer left is a first search hit for a query
- * that is not already in the shared cache, so a play costs zero writes and a replay
- * of the same request inside the TTL costs zero writes. Calls are rate limited per
- * client IP, and browser origins are restricted to the app.
+ * Storage policy: this Worker is stateless. Player URLs, visitor identities and
+ * search results live in isolate memory only; no request reads or writes KV. A play
+ * costs zero writes, and a repeat of the same request inside the TTL is served from
+ * memory. Calls are rate limited per client IP, and browser origins are restricted
+ * to the app.
  */
 
 const CORS = {
@@ -99,28 +98,8 @@ const MAX_STREAM_URL = 4096;
 const RESOLVE_ROUNDS = 3;
 const SEARCH_URL = 'https://www.youtube.com/results';
 const SEARCH_TTL_MS = 10 * 60 * 1000;
-const SEARCH_TTL_SECONDS = 15 * 60;
 const SEARCH_MEMORY_MAX = 80;
 const SEARCH_CACHE = new Map();
-
-// A search query is the one thing still worth putting in KV: it saves a YouTube
-// scrape across isolates. The budget guarantees a flood cannot spend the daily
-// free write allowance from a single isolate; past it, search keeps working from
-// memory and per-isolate caching, it just stops writing.
-const SEARCH_WRITES_PER_DAY = 100;
-let searchWriteDay = '';
-let searchWrites = 0;
-
-function searchWriteAllowed() {
-  const day = new Date().toISOString().slice(0, 10);
-  if (day !== searchWriteDay) {
-    searchWriteDay = day;
-    searchWrites = 0;
-  }
-  if (searchWrites >= SEARCH_WRITES_PER_DAY) return false;
-  searchWrites += 1;
-  return true;
-}
 
 const SAFARI_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
 
@@ -262,53 +241,11 @@ function rememberLocally(videoId, value, ttl) {
   PLAYER_CACHE.set(videoId, { value: value, expires: Date.now() + ttl });
 }
 
-// ---- Shared cache (Workers KV, binding RELAY_CACHE) ------------------------
-// KV holds search results only. Player URLs and visitor identities stay in
-// isolate memory: a googlevideo URL is bound to the egress IP that minted it, and
-// one KV entry per resolve was the write amplifier this Worker no longer needs.
-// Without the binding the search cache is per isolate and nothing else changes.
-function sharedCache(env) {
-  const kv = env && env.RELAY_CACHE;
-  return kv && typeof kv.get === 'function' && typeof kv.put === 'function' ? kv : null;
-}
-
 // The colo that answered this request. Cloudflare sets it on every edge request;
 // local runs (wrangler dev, the node harness) share one bucket.
 function coloOf(request) {
   const cf = request && request.cf;
   return cf && typeof cf.colo === 'string' && cf.colo ? cf.colo : 'local';
-}
-
-async function readSharedJson(kv, key) {
-  try {
-    const raw = await kv.get(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (e) {
-    return null;
-  }
-}
-
-// A slow KV read must never hold up a search: past the budget it counts as a
-// miss and the relay does the work itself instead of waiting.
-const SHARED_READ_BUDGET = 300;
-
-function readSharedWithBudget(kv, key) {
-  return Promise.race([
-    readSharedJson(kv, key),
-    new Promise(resolve => setTimeout(() => resolve(null), SHARED_READ_BUDGET)),
-  ]);
-}
-
-// Writes stay off the response path: a repeat seconds later still finds them, and
-// a slow or failing KV write can never delay or break a search.
-function writeSharedJson(kv, key, value, ttlSeconds, ctx) {
-  if (!kv) return;
-  const write = kv.put(key, JSON.stringify(value), {
-    expirationTtl: Math.max(60, Math.floor(ttlSeconds)),
-  }).catch(() => {});
-  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(write);
 }
 
 function corsHeaders(extra) {
@@ -334,15 +271,6 @@ function preflight() {
 // blocked (PythonAnywhere) that meant an external reader proxy and 10–45 s waits,
 // which also made radio and the home feed unusable. This Worker can reach YouTube,
 // so search runs here and the server keeps its old path only as a fallback.
-
-function hashString(value) {
-  let hash = 5381;
-  const text = String(value);
-  for (let index = 0; index < text.length; index += 1) {
-    hash = ((hash << 5) + hash + text.charCodeAt(index)) | 0;
-  }
-  return (hash >>> 0).toString(36);
-}
 
 function extractInitialData(html) {
   for (const marker of ['ytInitialData = {', 'ytInitialData ={']) {
@@ -458,7 +386,7 @@ async function searchYouTube(query, limit) {
   return videos;
 }
 
-async function handleSearch(request, env, ctx) {
+async function handleSearch(request) {
   const url = new URL(request.url);
   let query = url.searchParams.get('q') || '';
   let limit = parseInt(url.searchParams.get('limit') || '14', 10);
@@ -481,25 +409,10 @@ async function handleSearch(request, env, ctx) {
     return json({ status: 'success', query: query, cached: 'isolate', results: memory.results }, 200, { 'X-HDSFD-Cache': 'isolate' });
   }
 
-  const kv = sharedCache(env);
-  const kvKey = 'search:v1:' + hashString(memoryKey);
-  if (kv) {
-    const shared = await readSharedWithBudget(kv, kvKey);
-    if (shared && Array.isArray(shared.results) && Number(shared.expires) > Date.now()) {
-      rememberSearch(memoryKey, shared.results);
-      return json({ status: 'success', query: query, cached: 'kv', results: shared.results }, 200, { 'X-HDSFD-Cache': 'kv' });
-    }
-  }
-
   try {
     const results = await searchYouTube(query, limit);
     rememberSearch(memoryKey, results);
-    let cacheHeader = 'miss';
-    if (kv && searchWriteAllowed()) {
-      writeSharedJson(kv, kvKey, { results: results, expires: Date.now() + SEARCH_TTL_SECONDS * 1000 }, SEARCH_TTL_SECONDS, ctx);
-      cacheHeader = 'write';
-    }
-    return json({ status: 'success', query: query, results: results }, 200, { 'X-HDSFD-Cache': cacheHeader });
+    return json({ status: 'success', query: query, results: results }, 200, { 'X-HDSFD-Cache': 'miss' });
   } catch (error) {
     return json({
       status: 'error',
@@ -693,7 +606,7 @@ function withoutIpHint(target) {
   }
 }
 
-async function streamAudio(request, env, ctx) {
+async function streamAudio(request) {
   const url = new URL(request.url);
   const target = url.searchParams.get('url') || '';
   const videoId = url.searchParams.get('id') || '';
@@ -800,7 +713,7 @@ async function streamAudio(request, env, ctx) {
   return new Response(body, { status: upstream.status, headers: headers });
 }
 
-async function handlePlayer(request, env, ctx) {
+async function handlePlayer(request) {
   let payload = null;
   if (request.method === 'POST') {
     try {
@@ -840,7 +753,7 @@ async function handlePlayer(request, env, ctx) {
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request) {
     if (request.method === 'OPTIONS') return preflight();
 
     const url = new URL(request.url);
@@ -853,7 +766,7 @@ export default {
       if (originRejected(request)) return json({ status: 'error', message: 'Origin not allowed' }, 403);
       const playerWait = rateLimit(request, 'player');
       if (playerWait) return json({ status: 'error', message: 'Too many requests', retry_after: playerWait }, 429, { 'Retry-After': String(playerWait) });
-      return handlePlayer(request, env, ctx);
+      return handlePlayer(request);
     }
 
     if (path === '/api/stream') {
@@ -863,7 +776,7 @@ export default {
       if (originRejected(request)) return json({ status: 'error', message: 'Origin not allowed' }, 403);
       const streamWait = rateLimit(request, 'stream');
       if (streamWait) return json({ status: 'error', message: 'Too many requests', retry_after: streamWait }, 429, { 'Retry-After': String(streamWait) });
-      return streamAudio(request, env, ctx);
+      return streamAudio(request);
     }
 
     if (path === '/api/search') {
@@ -873,14 +786,14 @@ export default {
       if (originRejected(request)) return json({ status: 'error', message: 'Origin not allowed' }, 403);
       const searchWait = rateLimit(request, 'search');
       if (searchWait) return json({ status: 'error', message: 'Too many requests', retry_after: searchWait }, 429, { 'Retry-After': String(searchWait) });
-      return handleSearch(request, env, ctx);
+      return handleSearch(request);
     }
 
     if (path === '/api/health' || path === '/') {
       return json({
         status: 'ok',
         service: 'hdsfd-music-relay',
-        version: '1.1.0',
+        version: '1.2.0',
         routes: ['POST /api/player', 'GET /api/stream?url=&id=', 'GET|POST /api/search?q=', 'GET /api/health'],
         clients: CLIENTS.map(client => client.name),
       });

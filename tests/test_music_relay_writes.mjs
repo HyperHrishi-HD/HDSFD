@@ -41,20 +41,19 @@ globalThis.fetch = async (input, init) => {
   throw new Error('unexpected fetch: ' + url);
 };
 
-const store = new Map();
-let gets = 0;
-let puts = 0;
-let deletes = 0;
-const kv = {
-  async get(key) { gets += 1; return store.has(key) ? store.get(key) : null; },
-  async put(key, value) { puts += 1; store.set(key, value); },
-  async delete(key) { deletes += 1; store.delete(key); },
+// A poisoned binding proves the relay never reaches for KV, even if one is
+// accidentally left attached to the deployed script.
+let kvAccesses = 0;
+const env = {
+  RELAY_CACHE: {
+    async get() { kvAccesses += 1; throw new Error('KV must not be read'); },
+    async put() { kvAccesses += 1; throw new Error('KV must not be written'); },
+    async delete() { kvAccesses += 1; throw new Error('KV must not be deleted'); },
+  },
 };
-const pending = [];
-const ctx = { waitUntil(promise) { pending.push(Promise.resolve(promise)); } };
 
 const worker = (await import('../relay/worker.js')).default;
-const call = (path, init) => worker.fetch(new Request('https://relay.example' + path, init), { RELAY_CACHE: kv }, ctx);
+const call = (path, init) => worker.fetch(new Request('https://relay.example' + path, init), env);
 const ip = value => ({ 'CF-Connecting-IP': value });
 const playerBody = videoId => ({
   method: 'POST',
@@ -68,15 +67,13 @@ let body = await response.json();
 assert.equal(response.status, 200);
 assert.equal(response.headers.get('X-HDSFD-Cache'), 'miss');
 assert.equal(body.audio.length, 1);
-assert.equal(puts, 0, 'a player resolve must not write KV');
-assert.equal(deletes, 0, 'a player resolve must not delete KV');
+assert.equal(kvAccesses, 0, 'a player resolve must not touch KV');
 
 // 2. The same track again is an isolate hit with still no KV operation.
 response = await call('/api/player', playerBody('dQw4w9WgXcQ'));
 assert.equal(response.status, 200);
 assert.equal(response.headers.get('X-HDSFD-Cache'), 'isolate');
-assert.equal(puts, 0);
-assert.equal(gets, 0, 'player resolves must not read KV either');
+assert.equal(kvAccesses, 0, 'a player cache hit must not touch KV');
 
 // 3. A range request is proxied and performs no KV operation.
 response = await call('/api/stream?url=' + encodeURIComponent('https://rr1.googlevideo.com/videoplayback?expire=1') + '&id=dQw4w9WgXcQ', {
@@ -84,19 +81,17 @@ response = await call('/api/stream?url=' + encodeURIComponent('https://rr1.googl
 });
 assert.equal(response.status, 206);
 assert.ok((await response.text()).length > 0);
-assert.equal(puts, 0);
-assert.equal(deletes, 0);
+assert.equal(kvAccesses, 0, 'a stream must not touch KV');
 
-// 4. A search miss writes one entry; the identical repeat writes nothing.
-const beforeSearch = puts;
+// 4. A search miss is cached in isolate memory; the identical repeat is free.
 response = await call('/api/search?q=dedupe%20query', { headers: ip('203.0.113.11') });
 assert.equal(response.status, 200);
-assert.equal(response.headers.get('X-HDSFD-Cache'), 'write');
-assert.equal(puts, beforeSearch + 1);
+assert.equal(response.headers.get('X-HDSFD-Cache'), 'miss');
+assert.equal(kvAccesses, 0, 'a search must not touch KV');
 response = await call('/api/search?q=dedupe%20query', { headers: ip('203.0.113.11') });
 assert.equal(response.status, 200);
 assert.equal(response.headers.get('X-HDSFD-Cache'), 'isolate');
-assert.equal(puts, beforeSearch + 1, 'a repeated query inside the TTL must not write');
+assert.equal(kvAccesses, 0, 'a repeated query must not touch KV');
 
 // 5. A browser origin outside the app is rejected before any work.
 response = await call('/api/player', {
@@ -106,8 +101,7 @@ response = await call('/api/player', {
 });
 assert.equal(response.status, 403);
 
-// 6. A rapid resolve burst is capped and still writes zero KV entries.
-const beforeBurst = puts;
+// 6. A rapid resolve burst is capped and touches no KV.
 let limited = 0;
 for (let index = 0; index < 25; index += 1) {
   const id = 'burst' + String(index).padStart(6, '0');
@@ -119,23 +113,21 @@ for (let index = 0; index < 25; index += 1) {
   if (response.status === 429) limited += 1;
 }
 assert.ok(limited > 0, 'a rapid player burst should hit the limit');
-assert.equal(puts, beforeBurst, 'a player burst must not write KV');
+assert.equal(kvAccesses, 0, 'a player burst must not touch KV');
 
-// 7. A rapid search burst writes at most one entry per allowed request.
-const beforeSearchBurst = puts;
+// 7. A rapid search burst is capped and touches no KV.
 limited = 0;
 for (let index = 0; index < 25; index += 1) {
   response = await call('/api/search?q=burst%20' + index, { headers: ip('203.0.113.14') });
   if (response.status === 429) limited += 1;
 }
 assert.ok(limited > 0, 'a rapid search burst should hit the limit');
-assert.ok(puts - beforeSearchBurst <= 10, 'a search burst must be bounded by the burst size');
+assert.equal(kvAccesses, 0, 'a search burst must not touch KV');
 
 // 8. Health advertises the deployed write policy version.
 response = await call('/api/health');
 body = await response.json();
 assert.equal(body.status, 'ok');
-assert.equal(body.version, '1.1.0');
+assert.equal(body.version, '1.2.0');
 
-await Promise.all(pending);
-console.log('RELAY_WRITE_TESTS_OK', JSON.stringify({ gets, puts, deletes, limited, fetches: calls.length }));
+console.log('RELAY_WRITE_TESTS_OK', JSON.stringify({ kvAccesses, limited, fetches: calls.length }));
