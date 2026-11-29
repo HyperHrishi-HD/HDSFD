@@ -47,11 +47,17 @@ def sample_region(img, left, top, size):
 
 
 def settings_glass_samples(img, outer_box, inner_box):
-    """Compare outer and inner glass at one y position inside both layers."""
-    size = max(8, min(18, int(inner_box["x"] - outer_box["x"] - 6)))
-    top = inner_box["y"] + 10
-    outer = sample_region(img, outer_box["x"] + 3, top, size)
-    inner = sample_region(img, inner_box["x"] + 10, top, size)
+    """Compare the outer card and the inner glass at the same x.
+
+    Sampling the outer card at a different x let the animated background
+    gradient leak into the result, which made a flat inner layer look brighter.
+    The outer card's padding directly above the inner card has the same backdrop
+    at the same x, so this pair isolates the glass tint itself.
+    """
+    size = 10
+    left = inner_box["x"] + 10
+    outer = sample_region(img, left, inner_box["y"] - size - 4, size)
+    inner = sample_region(img, left, inner_box["y"] + 10, size)
     return outer, inner
 
 
