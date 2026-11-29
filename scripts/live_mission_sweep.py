@@ -479,19 +479,24 @@ def music_different_track(browser, token, username, expires):
         if page.evaluate("musicState.engine === 'audio' && musicIsPlaying()"):
             break
     candidates = ["djV11Xbc914", "9bZkp7q19f0", "eYuUAGXN0KM", "ltrMfT4Qz5Y", "uxX2gA18grk"]
-    chosen = page.evaluate(
+    outcome = page.evaluate(
         """async (candidates) => {
           const base = await musicRelayBaseUrl();
-          if (!base) return null;
+          if (!base) return {chosen: null, reason: 'no relay base'};
           const ids = candidates.filter(id => id !== 'dQw4w9WgXcQ');
+          const diagnostics = [];
           for (const query of ['a-ha take on me', 'daft punk one more time', 'lofi study music']) {
             try {
               const res = await fetch(`${base}/api/search?q=${encodeURIComponent(query)}&limit=8`);
-              const data = await res.json();
-              for (const result of (data.results || [])) {
+              const data = await res.json().catch(() => ({}));
+              const results = Array.isArray(data.results) ? data.results : [];
+              diagnostics.push({query, searchStatus: res.status, results: results.length});
+              for (const result of results) {
                 if (result && result.id && result.id !== 'dQw4w9WgXcQ' && !ids.includes(result.id)) ids.push(result.id);
               }
-            } catch (e) {}
+            } catch (e) {
+              diagnostics.push({query, searchError: String(e)});
+            }
           }
           for (const id of ids) {
             for (let attempt = 0; attempt < 3; attempt++) {
@@ -500,19 +505,25 @@ def music_different_track(browser, token, username, expires):
                   method: 'POST', headers: {'Content-Type': 'application/json'},
                   body: JSON.stringify({videoId: id})
                 });
-                const data = await res.json();
-                if (res.ok && Array.isArray(data.audio) && data.audio.some(entry => entry && entry.url)) {
-                  return {id, title: data.title || id, author: data.author || 'YouTube'};
+                const data = await res.json().catch(() => ({}));
+                const audio = Array.isArray(data.audio) ? data.audio.filter(entry => entry && entry.url) : [];
+                diagnostics.push({id, attempt, playerStatus: res.status, audio: audio.length,
+                  message: data.message || data.error || null});
+                if (res.ok && audio.length) {
+                  return {chosen: {id, title: data.title || id, author: data.author || 'YouTube'}, diagnostics};
                 }
-              } catch (e) {}
+              } catch (e) {
+                diagnostics.push({id, attempt, playerError: String(e)});
+              }
               await new Promise(resolve => setTimeout(resolve, 800));
             }
           }
-          return null;
+          return {chosen: null, diagnostics};
         }""",
         candidates,
     )
-    check("a different relay track is available for the transport check", bool(chosen), chosen)
+    chosen = (outcome or {}).get("chosen")
+    check("a different relay track is available for the transport check", bool(chosen), outcome)
     if not chosen:
         context.close()
         return
