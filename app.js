@@ -442,7 +442,7 @@ function initializeUserSession() {
   if (nameDisplay) nameDisplay.textContent = displayName;
   if (settingsInput && !settingsInput.matches(':focus')) settingsInput.value = displayName;
 
-  const activeName = googleAccount || userName || 'Guest';
+  const activeName = currentOwnerKey();
 
   const badgeText = document.getElementById('google-badge-text');
   const badge = document.getElementById('google-status-badge');
@@ -959,7 +959,7 @@ function toggleSubtasksExpanded(taskId) {
 }
 
 function reorderTask(taskId, direction) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const idx = allData.findIndex(d => d.id === taskId);
   if (idx < 0) return;
 
@@ -1039,7 +1039,7 @@ function closeTaskFloatingMenu() {
 document.addEventListener('click', closeTaskFloatingMenu);
 
 function moveTaskFolder(taskId, newFolder) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const task = allData.find(d => d.id === taskId);
   if (!task) return;
   task.folder = newFolder;
@@ -1052,7 +1052,7 @@ function moveTaskFolder(taskId, newFolder) {
 function promptAddSubtask(taskId) {
   const stTitle = prompt('Enter subtask title:');
   if (!stTitle || !stTitle.trim()) return;
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const task = allData.find(d => d.id === taskId);
   if (!task) return;
   task.subtasks = task.subtasks || [];
@@ -1063,7 +1063,7 @@ function promptAddSubtask(taskId) {
 }
 
 function removeSubtask(taskId, subtaskIdx) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const task = allData.find(d => d.id === taskId);
   if (!task || !task.subtasks) return;
   task.subtasks.splice(subtaskIdx, 1);
@@ -1072,7 +1072,7 @@ function removeSubtask(taskId, subtaskIdx) {
 }
 
 function toggleSubtaskState(taskId, subtaskIdx) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const task = allData.find(d => d.id === taskId);
   if (!task || !task.subtasks || !task.subtasks[subtaskIdx]) return;
   task.subtasks[subtaskIdx].completed = !task.subtasks[subtaskIdx].completed;
@@ -1298,7 +1298,7 @@ function saveCustomDateTimeSelection() {
       const task = allData.find(d => d.id === attachTargetTaskId);
       if (task) {
         task.deadline = pickerSelectedDateStr;
-        const currentOwner = googleAccount || userName || 'Guest';
+        const currentOwner = currentOwnerKey();
         localStorage.setItem(`hdsfd_data_${currentOwner}`, JSON.stringify(allData));
         renderDirectGTasks();
         renderDarkCalendarGrid();
@@ -1394,7 +1394,7 @@ function saveDriveAttachment() {
     if (task) {
       task.attachments = task.attachments || [];
       task.attachments.push({ name, url });
-      const currentOwner = googleAccount || userName || 'Guest';
+      const currentOwner = currentOwnerKey();
       localStorage.setItem(`hdsfd_data_${currentOwner}`, JSON.stringify(allData));
       renderDirectGTasks();
     }
@@ -1423,7 +1423,7 @@ function saveComprehensiveTask() {
   const deadline = window.tempSelectedDeadline || '';
   const folder = selectedNewTaskFolder || 'My Tasks';
 
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const tempId = 'task_' + Date.now();
 
   const formattedSubtasks = tempSubtasksList.filter(s => s.trim().length > 0).map(s => ({ title: s.trim(), completed: false }));
@@ -1752,7 +1752,7 @@ function saveQuickDayItem() {
   const itemType = calDaySelectedType || 'task';
   const timeVal = timeInput ? timeInput.value : '';
   const folderVal = calDaySelectedFolder || 'My Tasks';
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
 
   if (itemType === 'event') {
     window.googleCalendarEvents = window.googleCalendarEvents || [];
@@ -1949,7 +1949,7 @@ function saveScheduleEntry() {
   const endTime = endTimeInput ? endTimeInput.value : '10:15';
   const location = locInput ? locInput.value.trim() : '';
   const editId = editIdInput ? editIdInput.value : '';
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
 
   const entryObj = {
     id: editId || `sched_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
@@ -2005,7 +2005,7 @@ function saveScheduleEntry() {
 }
 
 function deleteScheduleEntry(id) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   allData = allData.filter(d => d.id !== id);
   localStorage.setItem(`hdsfd_data_${currentOwner}`, JSON.stringify(allData));
   deleteData(id);
@@ -2382,7 +2382,7 @@ function renderHomeStarredTasks() {
 }
 
 function toggleTaskImportance(id) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const task = allData.find(d => d.id === id);
   if (!task) return;
 
@@ -2396,7 +2396,7 @@ function toggleTaskImportance(id) {
 }
 
 function toggleTaskState(id) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const task = allData.find(d => d.id === id);
   if (!task) return;
 
@@ -2479,7 +2479,7 @@ function setSelectedPostItColor(color) {
 }
 
 function addPhysicsPostIt() {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const randomRot = parseFloat((Math.random() * 3.6 - 1.8).toFixed(1));
 
   const noteItem = {
@@ -2662,7 +2662,7 @@ function initPadPeelDrag(e) {
   if (e.target.closest('button, textarea, input')) return;
   e.preventDefault();
 
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const noteItem = {
     id: 'note_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
     type: 'note',
@@ -2764,7 +2764,7 @@ function closeClearAllNotesModal() {
 }
 
 function executeConfirmedClearAllNotes() {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const notesToDelete = allData.filter(d => d.type === 'note');
   notesToDelete.forEach(n => deleteData(n.id));
   allData = allData.filter(d => d.type !== 'note');
@@ -2812,7 +2812,7 @@ function initNoteResize(noteId, e) {
     document.removeEventListener('pointermove', onResizeMove);
     document.removeEventListener('pointerup', onResizeUp);
 
-    const currentOwner = googleAccount || userName || 'Guest';
+    const currentOwner = currentOwnerKey();
     const target = allData.find(d => d.id === noteId);
     if (target) {
       target.width = noteEl.offsetWidth;
@@ -2864,7 +2864,7 @@ function redrawNoteCanvasPaths(canvas, paths) {
 
 function toggleNoteDrawMode(noteId, e) {
   if (e) e.stopPropagation();
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const target = allData.find(d => d.id === noteId);
   if (target) {
     target.drawMode = !target.drawMode;
@@ -2876,7 +2876,7 @@ function toggleNoteDrawMode(noteId, e) {
 
 function clearNoteDrawings(noteId, e) {
   if (e) e.stopPropagation();
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const target = allData.find(d => d.id === noteId);
   if (target) {
     target.paths = [];
@@ -2936,7 +2936,7 @@ function endCanvasDrawing(noteId, e) {
   const stroke = notePhysicsMap[noteId].currentStroke;
   
   if (stroke && stroke.length > 1) {
-    const currentOwner = googleAccount || userName || 'Guest';
+    const currentOwner = currentOwnerKey();
     const target = allData.find(d => d.id === noteId);
     if (target) {
       target.paths = target.paths || [];
@@ -3099,7 +3099,7 @@ function initNotePhysicsDrag(noteId, e) {
       finalY <= arenaRect.bottom - 20
     );
 
-    const currentOwner = googleAccount || userName || 'Guest';
+    const currentOwner = currentOwnerKey();
     const target = allData.find(d => d.id === noteId);
     if (target) {
       if (droppedInArena) {
@@ -3198,7 +3198,7 @@ function clampNoteText(text) {
 }
 
 function debounceUpdateNoteText(id, text) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const target = allData.find(d => d.id === id);
   if (target) {
     target.content = clampNoteText(text);
@@ -7497,7 +7497,7 @@ let statsSyncDebounceTimer = null;
 function syncUserStatsToServer() {
   clearTimeout(statsSyncDebounceTimer);
   statsSyncDebounceTimer = setTimeout(() => {
-    const owner = googleAccount || userName || 'Guest';
+    const owner = currentOwnerKey();
     // Save raw bonus_xp (manually awarded coins) — this is what we restore cross-device
     const rawBonusXP = parseInt(localStorage.getItem('hdsfd_lifetime_bonus_xp') || '0', 10);
     const currentCoins = getUserCoinsBalance();
@@ -8468,7 +8468,7 @@ function saveZenQuickNote() {
   const input = document.getElementById('zen-quick-note-input');
   const text = input ? input.value.trim() : '';
   if (!text) { if (input) input.focus(); return; }
-  const owner = googleAccount || userName || 'Guest';
+  const owner = currentOwnerKey();
   const firstLine = text.split('\n')[0].trim().slice(0, 48) || 'Quick Note';
   createData({
     id: 'note_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
@@ -9492,7 +9492,7 @@ function saveExamEntry() {
   const location = locInput ? locInput.value.trim() : '';
   const reward = parseInt(rewardSelect ? rewardSelect.value : '250', 10);
   const editId = editIdInput ? editIdInput.value : '';
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
 
   const examObj = {
     id: editId || `exam_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
@@ -9563,7 +9563,7 @@ function saveExamEntry() {
 }
 
 function deleteExamEntry(id) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   allData = allData.filter(d => d.id !== id);
   localStorage.setItem(`hdsfd_data_${currentOwner}`, JSON.stringify(allData));
   deleteData(id);
@@ -9575,7 +9575,7 @@ function deleteExamEntry(id) {
 }
 
 function toggleExamCompleted(id) {
-  const currentOwner = googleAccount || userName || 'Guest';
+  const currentOwner = currentOwnerKey();
   const exam = allData.find(d => d.id === id && d.type === 'exam_entry');
   if (!exam) return;
 
