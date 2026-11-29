@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import sys
 import time
 
@@ -89,7 +90,9 @@ def main():
     if not token:
         return finish()
     headers = {"Authorization": "Bearer " + token}
-    ip = "203.0.113.10"
+    # Each run needs its own synthetic client bucket: the application's
+    # persisted sliding-hour quota correctly keeps counting a reused address.
+    ip = "2001:db8::" + format(random.getrandbits(48), "x")
 
     # ---- Part 4: school import, live ----
     pdf_path = os.path.join(ROOT, "tests", "fixtures", "schedule.pdf")
