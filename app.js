@@ -6489,14 +6489,16 @@ async function musicRelayResolve(item, onAttempt) {
   // a moment later. Give that one quick retry before the normal attempt ladder,
   // so a transient upstream failure never drops the listener to the ad-filled
   // YouTube embed. A real outage still ends in the existing embed fallback.
-  const totalAttempts = 5;
+  // Four slots plus the one immediate 502 retry: enough for a transient
+  // upstream blip without leaving a dead track spinning for half a minute.
+  const totalAttempts = 4;
   let quickRetryUsed = false;
   let attempt = 0;
 
   while (attempt < totalAttempts) {
     if (onAttempt) onAttempt(attempt + 1, totalAttempts);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
+    const timer = setTimeout(() => controller.abort(), 6500);
     let status = 0;
     try {
       const res = await fetch(`${base}/api/player?attempt=${attempt}${quickRetryUsed ? '&quick=1' : ''}`, {

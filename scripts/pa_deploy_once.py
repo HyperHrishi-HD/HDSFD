@@ -19,6 +19,7 @@ REMOTE_DIR = f"/home/{USER}/HDSFD"
 API = f"https://www.pythonanywhere.com/api/v0/user/{USER}"
 
 MISSING_FILES = (
+    "app.js",
     "liquid-glass.js",
     "backend/school_import_framework.py",
     "vendor/pypdf.zip",
