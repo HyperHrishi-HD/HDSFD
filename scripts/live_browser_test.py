@@ -332,6 +332,19 @@ def main():
             hidden,
         )
 
+        page.evaluate("musicSetVolume(35)")
+        page.wait_for_timeout(350)
+        volume = page.evaluate(
+            """() => { const a = document.getElementById('music-audio'); return {vol: a.volume, label: document.getElementById('music-volume-label').textContent.trim(), slider: document.getElementById('music-volume').value}; }"""
+        )
+        check(
+            "volume control changes live audio",
+            abs(volume["vol"] - 0.35) < 0.02 and volume["label"] == "35%" and volume["slider"] == "35",
+            volume,
+        )
+        page.evaluate("musicSetVolume(70)")
+        page.wait_for_timeout(250)
+
         before = page.evaluate("document.getElementById('music-audio').currentTime")
         page.evaluate("musicToggle()")
         page.wait_for_timeout(900)
