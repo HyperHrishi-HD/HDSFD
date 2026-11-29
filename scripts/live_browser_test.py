@@ -24,6 +24,9 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + ((" | " + str(detail)) if detail else ""))
     if not ok:
         FAILS.append(name)
+        # A GitHub annotation survives the very long install log, so a failed
+        # live run can be diagnosed without downloading the whole transcript.
+        print(f"::error title=Live browser check::{name} | {str(detail)[:220]}")
 
 
 def sample(img, box, inset=14, size=22):
