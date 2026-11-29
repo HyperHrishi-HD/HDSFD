@@ -41,6 +41,20 @@ def mean_diff(a, b):
     return sum(abs(int(x) - int(y)) for x, y in zip(a, b)) / 3.0
 
 
+def sample_region(img, left, top, size):
+    crop = img.crop((int(left), int(top), int(left + size), int(top + size))).resize((1, 1))
+    return crop.getpixel((0, 0))[:3]
+
+
+def settings_glass_samples(img, outer_box, inner_box):
+    """Compare outer and inner glass at one y position inside both layers."""
+    size = max(8, min(18, int(inner_box["x"] - outer_box["x"] - 6)))
+    top = inner_box["y"] + 10
+    outer = sample_region(img, outer_box["x"] + 3, top, size)
+    inner = sample_region(img, inner_box["x"] + 10, top, size)
+    return outer, inner
+
+
 def login():
     username = "missionqa_ui_" + SUFFIX
     password = "MissionQA2026!"
@@ -80,13 +94,12 @@ def main():
             """() => {
               const outer = document.querySelector('#tab-settings > .glass-card');
               const inner = document.querySelector('#tab-settings > .glass-card > .glass');
-              const rect = el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
+              const rect = el => { const r = el.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height}; };
               return { outer: rect(outer), inner: rect(inner), stage: getComputedStyle(outer).backdropFilter };
             }"""
         )
         shot = Image.open(io.BytesIO(page.screenshot()))
-        outer_rgb = sample(shot, boxes["outer"])
-        inner_rgb = sample(shot, boxes["inner"])
+        outer_rgb, inner_rgb = settings_glass_samples(shot, boxes["outer"], boxes["inner"])
         check(
             "Settings inner glass is not brighter than its card",
             mean_diff(outer_rgb, inner_rgb) <= 12,
@@ -163,13 +176,14 @@ def main():
                     """() => {
                       const outer = document.querySelector('#tab-settings > .glass-card');
                       const inner = document.querySelector('#tab-settings > .glass-card > .glass');
-                      const rect = el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
+                      const rect = el => { const r = el.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height}; };
                       return {outer: rect(outer), inner: rect(inner)};
                     }"""
                 )
                 mobile_shot = Image.open(io.BytesIO(page.screenshot()))
-                mobile_outer = sample(mobile_shot, mobile_boxes["outer"])
-                mobile_inner = sample(mobile_shot, mobile_boxes["inner"])
+                mobile_outer, mobile_inner = settings_glass_samples(
+                    mobile_shot, mobile_boxes["outer"], mobile_boxes["inner"]
+                )
                 check(
                     "390px: Settings inner glass is not brighter than its card",
                     mean_diff(mobile_outer, mobile_inner) <= 12,
