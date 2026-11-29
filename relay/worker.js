@@ -11,12 +11,15 @@
  *   GET|POST /api/search?q=<query>&limit=14
  *     YouTube video search (title, channel, duration, views) from the Worker's own
  *     egress. Hosts that cannot reach youtube.com use this for search, trending and
- *     radio; results are cached in KV for 15 minutes.
+ *     radio; results are cached in KV for 15 minutes, and only the first miss for a
+ *     query writes (bounded per isolate per day).
  *   GET /api/health
  *
- * The browser talks to this Worker directly, so playback never depends on the app
- * host's network. CORS is wide open on purpose: responses carry no cookies or user
- * data, and the stream route only forwards to *.googlevideo.com.
+ * KV write policy: player resolves and visitor identities are isolate-memory only;
+ * they never write KV. The only KV writer left is a first search hit for a query
+ * that is not already in the shared cache, so a play costs zero writes and a replay
+ * of the same request inside the TTL costs zero writes. Calls are rate limited per
+ * client IP, and browser origins are restricted to the app.
  */
 
 const CORS = {
@@ -26,6 +29,68 @@ const CORS = {
   'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Length, Content-Range, Content-Type, X-HDSFD-Cache, X-HDSFD-Engine',
   'Access-Control-Max-Age': '86400',
 };
+
+// Browser callers are the app itself. Server-to-server callers (PythonAnywhere,
+// curl, the live suites) send no Origin, so they pass through to the rate limit.
+// A script can forge Origin; the limiter, not this check, is the abuse bound.
+const ALLOWED_ORIGINS = new Set(['https://hdsfd.pythonanywhere.com']);
+
+function originAllowed(origin) {
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    const local = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    return local && (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+  } catch (e) {
+    return false;
+  }
+}
+
+// In-memory token buckets. No KV and no Durable Object: one isolate keeps one
+// bucket per client IP, which is enough to stop a single client from driving a
+// resolve or search burst. The limits are generous enough for a listener whose
+// audio element makes a range request every couple of seconds.
+const RATE_LIMITS = {
+  player: { burst: 15, perMinute: 60 },
+  search: { burst: 10, perMinute: 30 },
+  stream: { burst: 80, perMinute: 300 },
+};
+const RATE_BUCKETS = new Map();
+const RATE_BUCKET_MAX = 5000;
+
+function rateLimit(request, name) {
+  const rule = RATE_LIMITS[name];
+  const ip = String(request.headers.get('CF-Connecting-IP') || 'local').trim() || 'local';
+  const key = name + ':' + ip;
+  const now = Date.now();
+  let bucket = RATE_BUCKETS.get(key);
+  if (!bucket) {
+    bucket = { tokens: rule.burst, at: now };
+    RATE_BUCKETS.set(key, bucket);
+  }
+  const elapsedMinutes = Math.max(0, now - bucket.at) / 60000;
+  bucket.tokens = Math.min(rule.burst, bucket.tokens + elapsedMinutes * rule.perMinute);
+  bucket.at = now;
+
+  if (bucket.tokens < 1) {
+    return Math.max(1, Math.ceil((1 - bucket.tokens) / rule.perMinute * 60));
+  }
+  bucket.tokens -= 1;
+
+  if (RATE_BUCKETS.size > RATE_BUCKET_MAX) {
+    for (const [entry, value] of RATE_BUCKETS) {
+      if (now - value.at > 10 * 60000) RATE_BUCKETS.delete(entry);
+    }
+    if (RATE_BUCKETS.size > RATE_BUCKET_MAX) RATE_BUCKETS.clear();
+  }
+  return 0;
+}
+
+function originRejected(request) {
+  const origin = request.headers.get('Origin');
+  return !!origin && !originAllowed(origin);
+}
 
 const INNERTUBE_KEY = 'AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8';
 const PLAYER_URL = 'https://www.youtube.com/youtubei/v1/player?key=' + INNERTUBE_KEY + '&prettyPrint=false';
@@ -37,6 +102,25 @@ const SEARCH_TTL_MS = 10 * 60 * 1000;
 const SEARCH_TTL_SECONDS = 15 * 60;
 const SEARCH_MEMORY_MAX = 80;
 const SEARCH_CACHE = new Map();
+
+// A search query is the one thing still worth putting in KV: it saves a YouTube
+// scrape across isolates. The budget guarantees a flood cannot spend the daily
+// free write allowance from a single isolate; past it, search keeps working from
+// memory and per-isolate caching, it just stops writing.
+const SEARCH_WRITES_PER_DAY = 100;
+let searchWriteDay = '';
+let searchWrites = 0;
+
+function searchWriteAllowed() {
+  const day = new Date().toISOString().slice(0, 10);
+  if (day !== searchWriteDay) {
+    searchWriteDay = day;
+    searchWrites = 0;
+  }
+  if (searchWrites >= SEARCH_WRITES_PER_DAY) return false;
+  searchWrites += 1;
+  return true;
+}
 
 const SAFARI_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
 
@@ -99,9 +183,15 @@ function timeoutSignal(ms) {
 
 // ---- Visitor identity ------------------------------------------------------
 // The embed page hands out a visitorData value; reusing it across videos keeps
-// player calls treated as one normal viewer instead of an anonymous bot.
+// player calls treated as one normal viewer instead of an anonymous bot. This is
+// deliberately isolate-local: a KV write per visitor refresh was one of the two
+// write amplifiers on the resolve path, and the shared value was only a latency
+// optimization.
 const VISITOR_TTL = 30 * 60 * 1000;
+const VISITOR_FORCE_COOLDOWN = 20 * 1000;
 let visitorState = { value: '', expires: 0 };
+let visitorFetchedAt = 0;
+
 
 async function fetchVisitorData(videoId, trace) {
   const target = 'https://www.youtube.com/embed/' + (VIDEO_ID.test(videoId) ? videoId : 'jNQXAC9IVRw');
@@ -120,22 +210,11 @@ async function fetchVisitorData(videoId, trace) {
   return match[1];
 }
 
-async function getVisitorData(videoId, force, trace, env, ctx, prefetched) {
+async function getVisitorData(videoId, force, trace) {
   if (!force && visitorState.value && visitorState.expires > Date.now()) return visitorState.value;
-
-  // One identity for the whole deployment: the embed fetch is paid once per 30
-  // minutes, not once per resolve and not once per isolate. `prefetched` is the
-  // read resolvePlayer already started, so a cold resolve pays one round trip.
-  const kv = sharedCache(env);
-  if (!force && kv) {
-    const readAt = Date.now();
-    const shared = prefetched ? await prefetched : await readSharedWithBudget(kv, SHARED_VISITOR_KEY);
-    if (shared && typeof shared.value === 'string' && shared.value && Number(shared.expires) > Date.now()) {
-      visitorState = { value: shared.value, expires: Number(shared.expires) };
-      if (trace) trace.push({ step: 'visitor_kv', ms: Date.now() - readAt, hit: true });
-      return shared.value;
-    }
-    if (trace) trace.push({ step: 'visitor_kv', ms: Date.now() - readAt, hit: false });
+  if (force && visitorState.value && visitorState.expires > Date.now() && Date.now() - visitorFetchedAt < VISITOR_FORCE_COOLDOWN) {
+    if (trace) trace.push({ step: 'visitor_cooldown' });
+    return visitorState.value;
   }
 
   const fetchAt = Date.now();
@@ -143,7 +222,7 @@ async function getVisitorData(videoId, force, trace, env, ctx, prefetched) {
     const value = await fetchVisitorData(videoId, trace);
     const expires = Date.now() + VISITOR_TTL;
     visitorState = { value: value, expires: expires };
-    writeSharedJson(kv, SHARED_VISITOR_KEY, { value: value, expires: expires }, VISITOR_TTL / 1000, ctx);
+    visitorFetchedAt = fetchAt;
     if (trace) trace.push({ step: 'visitor_fetch', ms: Date.now() - fetchAt });
     return value;
   } catch (error) {
@@ -156,10 +235,16 @@ async function getVisitorData(videoId, force, trace, env, ctx, prefetched) {
 // First-line cache, per isolate: zero latency, and the googlevideo IP binding
 // still matches the egress that resolved it. The Cache API would share entries
 // between isolates, but it is a no-op on *.workers.dev (functional cache
-// operations need a custom domain), so the shared copy lives in Workers KV.
+// operations need a custom domain), so the isolate keeps its own copy. A miss
+// costs an Innertube call, never a KV write.
 const PLAYER_CACHE = new Map();
 const PLAYER_CACHE_TTL = 2 * 60 * 60 * 1000;
 const PLAYER_CACHE_MAX = 500;
+
+// A googlevideo URL that keeps answering 403 gets one fresh resolve per 20s per
+// video+colo, not one per range request. This bounds upstream work too.
+const STREAM_REFRESH = new Map();
+const STREAM_REFRESH_MS = 20 * 1000;
 
 // A resolved URL is only reusable until it expires, so the entry lifetime is the
 // shorter of the cache policy and the stream's own expires_in_seconds.
@@ -178,20 +263,13 @@ function rememberLocally(videoId, value, ttl) {
 }
 
 // ---- Shared cache (Workers KV, binding RELAY_CACHE) ------------------------
-// Player entries are keyed by the colo that resolved them: a googlevideo URL is
-// bound to the egress IP that minted it, so another colo reusing the entry would
-// only get a 403. Each colo keeps its own copy instead, which still removes the
-// embed fetch and the Innertube call from every resolve after the first.
-// Without the binding every helper below is a no-op and nothing else changes.
-const SHARED_VISITOR_KEY = 'visitor:v1';
-
+// KV holds search results only. Player URLs and visitor identities stay in
+// isolate memory: a googlevideo URL is bound to the egress IP that minted it, and
+// one KV entry per resolve was the write amplifier this Worker no longer needs.
+// Without the binding the search cache is per isolate and nothing else changes.
 function sharedCache(env) {
   const kv = env && env.RELAY_CACHE;
   return kv && typeof kv.get === 'function' && typeof kv.put === 'function' ? kv : null;
-}
-
-function sharedPlayerKey(videoId, colo) {
-  return 'player:v1:' + colo + ':' + videoId;
 }
 
 // The colo that answered this request. Cloudflare sets it on every edge request;
@@ -212,7 +290,7 @@ async function readSharedJson(kv, key) {
   }
 }
 
-// A slow KV read must never hold up a resolve: past the budget it counts as a
+// A slow KV read must never hold up a search: past the budget it counts as a
 // miss and the relay does the work itself instead of waiting.
 const SHARED_READ_BUDGET = 300;
 
@@ -224,19 +302,13 @@ function readSharedWithBudget(kv, key) {
 }
 
 // Writes stay off the response path: a repeat seconds later still finds them, and
-// a slow or failing KV write can never delay or break a resolve.
+// a slow or failing KV write can never delay or break a search.
 function writeSharedJson(kv, key, value, ttlSeconds, ctx) {
   if (!kv) return;
   const write = kv.put(key, JSON.stringify(value), {
     expirationTtl: Math.max(60, Math.floor(ttlSeconds)),
   }).catch(() => {});
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(write);
-}
-
-function forgetSharedJson(kv, key, ctx) {
-  if (!kv) return;
-  const removal = kv.delete(key).catch(() => {});
-  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(removal);
 }
 
 function corsHeaders(extra) {
@@ -406,7 +478,7 @@ async function handleSearch(request, env, ctx) {
   const memoryKey = normalized + ':' + limit;
   const memory = SEARCH_CACHE.get(memoryKey);
   if (memory && memory.expires > Date.now()) {
-    return json({ status: 'success', query: query, cached: 'isolate', results: memory.results });
+    return json({ status: 'success', query: query, cached: 'isolate', results: memory.results }, 200, { 'X-HDSFD-Cache': 'isolate' });
   }
 
   const kv = sharedCache(env);
@@ -415,15 +487,19 @@ async function handleSearch(request, env, ctx) {
     const shared = await readSharedWithBudget(kv, kvKey);
     if (shared && Array.isArray(shared.results) && Number(shared.expires) > Date.now()) {
       rememberSearch(memoryKey, shared.results);
-      return json({ status: 'success', query: query, cached: 'kv', results: shared.results });
+      return json({ status: 'success', query: query, cached: 'kv', results: shared.results }, 200, { 'X-HDSFD-Cache': 'kv' });
     }
   }
 
   try {
     const results = await searchYouTube(query, limit);
     rememberSearch(memoryKey, results);
-    writeSharedJson(kv, kvKey, { results: results, expires: Date.now() + SEARCH_TTL_SECONDS * 1000 }, SEARCH_TTL_SECONDS, ctx);
-    return json({ status: 'success', query: query, results: results });
+    let cacheHeader = 'miss';
+    if (kv && searchWriteAllowed()) {
+      writeSharedJson(kv, kvKey, { results: results, expires: Date.now() + SEARCH_TTL_SECONDS * 1000 }, SEARCH_TTL_SECONDS, ctx);
+      cacheHeader = 'write';
+    }
+    return json({ status: 'success', query: query, results: results }, 200, { 'X-HDSFD-Cache': cacheHeader });
   } catch (error) {
     return json({
       status: 'error',
@@ -511,28 +587,10 @@ async function callInnertube(videoId, client, visitor) {
   return response.json();
 }
 
-async function resolvePlayer(videoId, trace, env, ctx, colo, bypassCaches) {
-  const kv = sharedCache(env);
-  let visitorRead = null;
-
+async function resolvePlayer(videoId, trace, bypassCaches) {
   if (!bypassCaches) {
     const cached = PLAYER_CACHE.get(videoId);
     if (cached && cached.expires > Date.now()) return { result: cached.value, source: 'isolate' };
-
-    if (kv) {
-      // Both keys at once: the player entry answers warm resolves, the visitor is
-      // only needed when it misses, and starting both now keeps a cold resolve at
-      // a single KV round trip instead of two.
-      const readAt = Date.now();
-      visitorRead = readSharedWithBudget(kv, SHARED_VISITOR_KEY);
-      const shared = await readSharedWithBudget(kv, sharedPlayerKey(videoId, colo));
-      if (shared && shared.value && Number(shared.expires) > Date.now()) {
-        rememberLocally(videoId, shared.value, Number(shared.expires) - Date.now());
-        if (trace) trace.push({ step: 'player_kv', ms: Date.now() - readAt, hit: true });
-        return { result: shared.value, source: 'kv' };
-      }
-      if (trace) trace.push({ step: 'player_kv', ms: Date.now() - readAt, hit: false });
-    }
   }
 
   const startedAt = Date.now();
@@ -563,7 +621,7 @@ async function resolvePlayer(videoId, trace, env, ctx, colo, bypassCaches) {
       for (let pass = 0; pass < attempts && !value; pass += 1) {
         let data;
         try {
-          const visitor = client.needsVisitor ? await getVisitorData(videoId, pass > 0, trace, env, ctx, visitorRead) : '';
+          const visitor = client.needsVisitor ? await getVisitorData(videoId, pass > 0, trace) : '';
           data = await callInnertube(videoId, client, visitor);
         } catch (error) {
           lastReason = String((error && error.message) || error).slice(0, 120);
@@ -602,7 +660,6 @@ async function resolvePlayer(videoId, trace, env, ctx, colo, bypassCaches) {
 
       const ttl = playerCacheTtl(value.expires_in_seconds);
       rememberLocally(videoId, value, ttl);
-      writeSharedJson(kv, sharedPlayerKey(videoId, colo), { value: value, expires: Date.now() + ttl }, ttl / 1000, ctx);
       return { result: value, source: 'miss' };
     }
   }
@@ -690,9 +747,19 @@ async function streamAudio(request, env, ctx) {
   if (upstream && (upstream.status === 403 || upstream.status === 410) && VIDEO_ID.test(videoId)) {
     upstream.body && upstream.body.cancel().catch(() => {});
     try {
+      const refreshKey = colo + ':' + videoId;
+      const lastRefresh = STREAM_REFRESH.get(refreshKey) || 0;
+      if (Date.now() - lastRefresh < STREAM_REFRESH_MS) {
+        return json({
+          status: 'error',
+          message: 'Audio URL is refreshing',
+          hint: 'Retry the stream in a few seconds.',
+        }, 503, { 'Retry-After': '5' });
+      }
+      STREAM_REFRESH.set(refreshKey, Date.now());
+      if (STREAM_REFRESH.size > 2000) STREAM_REFRESH.clear();
       PLAYER_CACHE.delete(videoId);
-      forgetSharedJson(sharedCache(env), sharedPlayerKey(videoId, colo), ctx);
-      const fresh = await resolvePlayer(videoId, null, env, ctx, colo, true);
+      const fresh = await resolvePlayer(videoId, null, true);
       const freshAudio = fresh && fresh.result && Array.isArray(fresh.result.audio) ? fresh.result.audio : [];
       if (freshAudio.length) {
         const retry = await attempt(freshAudio[0].url);
@@ -756,7 +823,7 @@ async function handlePlayer(request, env, ctx) {
   const trace = debug ? [] : null;
 
   try {
-    const resolved = await resolvePlayer(videoId, trace, env, ctx, coloOf(request), false);
+    const resolved = await resolvePlayer(videoId, trace, false);
     // The cached value is shared with the other callers, so the debug trace is
     // attached to a copy rather than to the cached object itself.
     const body = trace ? Object.assign({}, resolved.result, { trace: trace }) : resolved.result;
@@ -783,6 +850,9 @@ export default {
       if (request.method !== 'POST' && request.method !== 'GET') {
         return json({ status: 'error', message: 'Use POST or GET' }, 405);
       }
+      if (originRejected(request)) return json({ status: 'error', message: 'Origin not allowed' }, 403);
+      const playerWait = rateLimit(request, 'player');
+      if (playerWait) return json({ status: 'error', message: 'Too many requests', retry_after: playerWait }, 429, { 'Retry-After': String(playerWait) });
       return handlePlayer(request, env, ctx);
     }
 
@@ -790,6 +860,9 @@ export default {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return json({ status: 'error', message: 'Use GET or HEAD' }, 405);
       }
+      if (originRejected(request)) return json({ status: 'error', message: 'Origin not allowed' }, 403);
+      const streamWait = rateLimit(request, 'stream');
+      if (streamWait) return json({ status: 'error', message: 'Too many requests', retry_after: streamWait }, 429, { 'Retry-After': String(streamWait) });
       return streamAudio(request, env, ctx);
     }
 
@@ -797,6 +870,9 @@ export default {
       if (request.method !== 'GET' && request.method !== 'POST') {
         return json({ status: 'error', message: 'Use GET or POST' }, 405);
       }
+      if (originRejected(request)) return json({ status: 'error', message: 'Origin not allowed' }, 403);
+      const searchWait = rateLimit(request, 'search');
+      if (searchWait) return json({ status: 'error', message: 'Too many requests', retry_after: searchWait }, 429, { 'Retry-After': String(searchWait) });
       return handleSearch(request, env, ctx);
     }
 
@@ -804,7 +880,7 @@ export default {
       return json({
         status: 'ok',
         service: 'hdsfd-music-relay',
-        version: '1.0.0',
+        version: '1.1.0',
         routes: ['POST /api/player', 'GET /api/stream?url=&id=', 'GET|POST /api/search?q=', 'GET /api/health'],
         clients: CLIENTS.map(client => client.name),
       });

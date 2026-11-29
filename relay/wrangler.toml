@@ -2,8 +2,13 @@ name = "hdsfd-music-relay"
 main = "worker.js"
 compatibility_date = "2026-11-01"
 
-# Cross-isolate cache for the visitor identity and resolved audio URLs. Optional:
-# with the binding removed the relay still works, just per isolate.
+# Workers Logs: route, status and colo for future attribution. No KV cost.
+[observability]
+enabled = true
+
+# Cross-isolate cache for search results only. Player URLs and visitor identities
+# are isolate memory, so a play does not write KV. Optional: with the binding
+# removed the relay still works, just per isolate.
 # Deploy with:  npx wrangler deploy
 # Then set HDSFD_MUSIC_RELAY to the printed workers.dev URL.
 [[kv_namespaces]]
