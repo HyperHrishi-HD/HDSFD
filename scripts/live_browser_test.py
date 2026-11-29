@@ -282,6 +282,15 @@ def main():
         page.evaluate("updateShopCardsUI()")
         shop = page.evaluate("document.getElementById('buy-theme-btn').textContent.trim()")
         check("password account does not see a 'Sign in' shop gate", "sign in" not in shop.lower(), shop)
+        parity = page.evaluate(
+            """() => ({header: document.getElementById('google-badge-text').textContent.trim(), ai: document.getElementById('gemini-user-email-text').textContent.trim(), drive: document.getElementById('settings-gdrive-badge').textContent.trim()}) """
+        )
+        check(
+            "password account is not labeled Guest in the header or Drive badge",
+            "guest" not in parity["header"].lower() and "guest" not in parity["drive"].lower(),
+            parity,
+        )
+        check("AI identity badge shows the password user", username in parity["ai"], parity)
 
         page.evaluate("openMusicPlayer()")
         page.wait_for_timeout(600)
@@ -342,35 +351,47 @@ def main():
         closed_after = page.evaluate("document.getElementById('music-audio').currentTime")
         check("music keeps playing when the panel is closed", closed_after > closed_before + 1, {"before": closed_before, "after": closed_after})
 
-        # Controlled next/previous, no radio injection.
+        # Controlled next/previous through the real player buttons. These are user
+        # gestures, so a relay miss can still start the hidden embed in a headless run.
+        page.evaluate("openMusicPlayer()")
+        page.wait_for_timeout(500)
         page.evaluate(
             """() => {
               musicState.queue = [
                 {id:'dQw4w9WgXcQ', title:'Track A', channel:'A', seconds:213},
-                {id:'kJQP7kiw5Fk', title:'Track B', channel:'B', seconds:282}
+                {id:'djV11Xbc914', title:'Track B', channel:'B', seconds:225}
               ];
-              musicState.index = 0; musicPlayQueueIndex(1);
+              musicState.index = 0;
             }"""
         )
+        page.locator('button.music-ctrl[aria-label="Next track"]').click()
         next_state = None
         for _ in range(10):
             page.wait_for_timeout(1500)
             next_state = page.evaluate(
-                "() => { const a = document.getElementById('music-audio'); return {cur: musicState.current && musicState.current.id, engine: musicState.engine, t: a.currentTime, playing: musicIsPlaying(), resolving: musicState.resolving}; }"
+                "() => { const a = document.getElementById('music-audio'); return {cur: musicState.current && musicState.current.id, idx: musicState.index, engine: musicState.engine, t: a.currentTime, playing: musicIsPlaying(), resolving: musicState.resolving}; }"
             )
-            if next_state["cur"] == "kJQP7kiw5Fk" and next_state["playing"] and next_state["t"] > 1:
+            if next_state["playing"] and next_state["t"] > 1:
                 break
-        check("next track starts live", bool(next_state) and next_state["cur"] == "kJQP7kiw5Fk" and next_state["playing"], next_state)
-        page.evaluate("musicPlayQueueIndex(0)")
+        check(
+            "next button advances and starts live",
+            bool(next_state) and next_state["idx"] == 1 and next_state["cur"] == "djV11Xbc914" and next_state["playing"],
+            next_state,
+        )
+        page.locator('button.music-ctrl[aria-label="Previous track"]').click()
         prev_state = None
         for _ in range(10):
             page.wait_for_timeout(1500)
             prev_state = page.evaluate(
-                "() => { const a = document.getElementById('music-audio'); return {cur: musicState.current && musicState.current.id, engine: musicState.engine, t: a.currentTime, playing: musicIsPlaying(), resolving: musicState.resolving}; }"
+                "() => { const a = document.getElementById('music-audio'); return {cur: musicState.current && musicState.current.id, idx: musicState.index, engine: musicState.engine, t: a.currentTime, playing: musicIsPlaying(), resolving: musicState.resolving}; }"
             )
-            if prev_state["cur"] == "dQw4w9WgXcQ" and prev_state["playing"] and prev_state["t"] > 1:
+            if prev_state["playing"] and prev_state["t"] > 1:
                 break
-        check("previous track starts live", bool(prev_state) and prev_state["cur"] == "dQw4w9WgXcQ" and prev_state["playing"], prev_state)
+        check(
+            "previous button returns and starts live",
+            bool(prev_state) and prev_state["idx"] == 0 and prev_state["cur"] == "dQw4w9WgXcQ" and prev_state["playing"],
+            prev_state,
+        )
 
         page.evaluate("musicPlayItem({id:'aaaaaaaaaaa', title:'Dead Track', channel:'X', seconds:200}, true)")
         dead_state = None

@@ -448,6 +448,7 @@ function initializeUserSession() {
   const badge = document.getElementById('google-status-badge');
   const gdriveSettingsBadge = document.getElementById('settings-gdrive-badge');
   const geminiUserBadge = document.getElementById('gemini-user-email-text');
+  const signedInAccount = hdsfdSessionUser() || '';
 
   if (googleAccount) {
     const userLabel = googleAccountName || displayName || googleAccount;
@@ -472,18 +473,30 @@ function initializeUserSession() {
     if (pairBtn) pairBtn.classList.add('hidden');
     if (disconnectBtn) disconnectBtn.classList.remove('hidden');
   } else {
-    if (badgeText) badgeText.innerHTML = '<span class="hidden sm:inline">Guest Mode (Pair Google)</span><span class="sm:hidden">Pair</span>';
+    // A password account is a real account. Only an actually signed-out visitor
+    // is a guest; Google Drive is simply not linked yet.
+    const accountLabel = signedInAccount ? 'HDSFD Account' : 'Guest Mode (Pair Google)';
+    const mobileLabel = signedInAccount ? 'Account' : 'Pair';
+    if (badgeText) {
+      badgeText.innerHTML = `<span class="hidden sm:inline">${accountLabel}</span><span class="sm:hidden">${mobileLabel}</span>`;
+    }
     if (badge) {
-      badge.className = 'bg-amber-500/20 text-amber-200 border border-amber-500/30 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-bold transition-all';
-      badge.title = 'Guest Mode: Click to connect Google account';
+      badge.className = signedInAccount
+        ? 'bg-purple-500/20 text-purple-200 border border-purple-500/30 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-bold transition-all shadow-sm'
+        : 'bg-amber-500/20 text-amber-200 border border-amber-500/30 px-2 sm:px-3 py-0.5 sm:py-1 rounded-full flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-xs font-bold transition-all';
+      badge.title = signedInAccount
+        ? `Signed in as ${signedInAccount}. Click to connect Google.`
+        : 'Guest Mode: Click to connect Google account';
     }
     if (gdriveSettingsBadge) {
-      gdriveSettingsBadge.textContent = 'Guest Mode (Not Linked)';
-      gdriveSettingsBadge.className = 'text-[9px] bg-amber-500/20 text-amber-200 border border-amber-500/30 px-2 py-0.5 rounded font-bold';
+      gdriveSettingsBadge.textContent = signedInAccount ? 'Google not linked' : 'Guest Mode (Not Linked)';
+      gdriveSettingsBadge.className = signedInAccount
+        ? 'text-[9px] bg-purple-500/20 text-purple-200 border border-purple-500/30 px-2 py-0.5 rounded font-bold'
+        : 'text-[9px] bg-amber-500/20 text-amber-200 border border-amber-500/30 px-2 py-0.5 rounded font-bold';
     }
     if (geminiUserBadge) {
-      geminiUserBadge.textContent = 'Guest (Offline)';
-      geminiUserBadge.title = 'Guest Mode';
+      geminiUserBadge.textContent = signedInAccount || 'Guest (Offline)';
+      geminiUserBadge.title = signedInAccount ? `Signed in as ${signedInAccount}` : 'Guest Mode';
     }
     const pairBtn = document.getElementById('btn-pair-gdrive');
     const disconnectBtn = document.getElementById('btn-disconnect-gdrive');
