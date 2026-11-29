@@ -1,0 +1,13 @@
+title = "HDSFD"
+
+# These are published constants shipped by the upstream libraries, not HDSFD
+# secrets: the YouTube Music web-client key and the public InnerTube key used by
+# the relay, plus a documentation example token. The strings are allowlisted
+# individually so a real secret added anywhere still fails the scan.
+[allowlist]
+description = "Published YouTube/Google web-client constants and an upstream doc example"
+regexes = [
+  '''AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30''',
+  '''AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8''',
+  '''kM9wXdRj2p8v_qL3sHBkTz''',
+]

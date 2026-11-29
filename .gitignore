@@ -2,6 +2,8 @@ node_modules/
 dist/
 .venv/
 __pycache__/
+*.pyc
+.pytest_cache/
 *.db
 *.log
 *.migration_manifest.json
@@ -16,8 +18,12 @@ shots/
 v2_clean/backups/
 backend/backups/
 backend/.enc_key
-*.migration_manifest.json
 
+# Local mission/QA scratch files
+.tmp_import/
+.cloud-attachments/
+history_scan.json
+dir_scan.json
 
 .pa-token
 .flask_secret_key*
