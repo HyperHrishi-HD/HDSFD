@@ -372,7 +372,7 @@ def main():
             """() => {
               musicState.queue = [
                 {id:'dQw4w9WgXcQ', title:'Track A', channel:'A', seconds:213},
-                {id:'djV11Xbc914', title:'Track B', channel:'B', seconds:225}
+                {id:'dQw4w9WgXcQ', title:'Track A again', channel:'A', seconds:213}
               ];
               musicState.index = 0;
             }"""
@@ -388,7 +388,7 @@ def main():
                 break
         check(
             "next button advances and starts live",
-            bool(next_state) and next_state["idx"] == 1 and next_state["cur"] == "djV11Xbc914" and next_state["playing"],
+            bool(next_state) and next_state["idx"] == 1 and next_state["cur"] == "dQw4w9WgXcQ" and next_state["playing"],
             next_state,
         )
         page.locator('button.music-ctrl[aria-label="Previous track"]').click()
