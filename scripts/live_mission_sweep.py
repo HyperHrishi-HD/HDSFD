@@ -482,15 +482,31 @@ def music_different_track(browser, token, username, expires):
     chosen = page.evaluate(
         """async (candidates) => {
           const base = await musicRelayBaseUrl();
-          for (const id of candidates) {
+          if (!base) return null;
+          const ids = candidates.filter(id => id !== 'dQw4w9WgXcQ');
+          for (const query of ['a-ha take on me', 'daft punk one more time', 'lofi study music']) {
             try {
-              const res = await fetch(base + '/api/player', {
-                method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({videoId: id})
-              });
+              const res = await fetch(`${base}/api/search?q=${encodeURIComponent(query)}&limit=8`);
               const data = await res.json();
-              if (res.ok && Array.isArray(data.audio) && data.audio.length) return {id, title: data.title || id};
+              for (const result of (data.results || [])) {
+                if (result && result.id && result.id !== 'dQw4w9WgXcQ' && !ids.includes(result.id)) ids.push(result.id);
+              }
             } catch (e) {}
+          }
+          for (const id of ids) {
+            for (let attempt = 0; attempt < 3; attempt++) {
+              try {
+                const res = await fetch(`${base}/api/player?attempt=${attempt}`, {
+                  method: 'POST', headers: {'Content-Type': 'application/json'},
+                  body: JSON.stringify({videoId: id})
+                });
+                const data = await res.json();
+                if (res.ok && Array.isArray(data.audio) && data.audio.some(entry => entry && entry.url)) {
+                  return {id, title: data.title || id, author: data.author || 'YouTube'};
+                }
+              } catch (e) {}
+              await new Promise(resolve => setTimeout(resolve, 800));
+            }
           }
           return null;
         }""",
