@@ -78,7 +78,7 @@ It is a single-page app with a small Flask API, designed to feel calm and stay f
 
 ## 🔍 How it works
 
-- **One page, many views.** Flask serves `index.html`; `app.js` owns the workspace state, `hdsfd-ui.js` handles shared UI helpers, and `liquid-glass.js` renders the shared Liquid Glass v3 material. One WebGL canvas refracts every main panel from its real DOM rectangle; overlays use the matching static CSS material. Low Power Mode falls back to that CSS material automatically on weak or reduced-motion devices, and the tree stays visible through the glass.
+- **One page, many views.** Flask serves `index.html`; `app.js` owns the workspace state, `hdsfd-ui.js` handles shared UI helpers, and `liquid-glass.js` renders the shared Liquid Glass v3 material. One WebGL canvas refracts every main panel from its real DOM rectangle; overlays use the matching static CSS material. Low Power Mode falls back to that CSS material automatically on weak or reduced-motion devices, and the tree stays visible through the glass. Browsers do not expose an OS battery-saver flag, so Auto uses the Battery API's low/unplugged signal alongside sustained low frame rate, long tasks and WebGL loss.
 - **Local-first data.** Workspace data is kept in `localStorage` for instant loads and mirrored to SQLite through the Flask API for signed-in accounts. Server queries are scoped to the session owner.
 - **AI stays server-side.** The browser calls `/api/chat`; API keys live only in the server environment. The endpoint applies a persisted sliding-hour rate limit, a prompt cap and a 60 KB workspace-context cap. If no server model can answer, it returns `use_local_fallback` and the browser may load WebLLM.
 - **Imports have one seam.** `school_import_input()` accepts an uploaded file and hands it to an isolated converter. PDF/TXT/DOCX become CSV; CSV and ICS are returned byte-for-byte. The existing parser, deduplication and persistence code is unchanged.
@@ -133,7 +133,7 @@ Repository workflows are manual unless noted:
 - **CI** (`.github/workflows/ci.yml`) runs on every push and pull request: compile check plus the School Connect regression tests.
 - **Deploy to PythonAnywhere** (`deploy-pa.yml`) uploads the runtime files through `scripts/deploy_pa.py` and reloads the webapp. It needs the `PA_API_TOKEN` repository secret; `PA_USERNAME` is optional when the account is not `HDSFD`.
 - **Live API test** (`live-api-test.yml`) exercises the deployed API, including a backend reload to prove the rate limit is persistent. It needs the `PA_API_TOKEN` repository secret; `PA_USERNAME` is optional and defaults to `HDSFD`.
-- **Live browser test** (`live-browser-test.yml`) runs the desktop/mobile, Liquid Glass v3 and music suites in Chromium against the live site. It needs no credentials and has no baseline fixture: the v3 checks assert the current material directly.
+- **Live browser test** (`live-browser-test.yml`) runs the desktop/mobile, Liquid Glass v3 and music suites in Chromium against the live site, then the product regression pass (timer, tasks, notes, import, shop, settings, AI privacy, OAuth entry), 1440px/390px glass readability sampling and a CPU-throttled phone performance sample. It needs no credentials and has no baseline fixture: the v3 checks assert the current material directly.
 
 Run the deploy workflow first, then both live suites. The API suite compares the hashes returned by `/api/build` with the checked-out files, so a stale upload fails loudly instead of passing silently.
 

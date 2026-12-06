@@ -1738,9 +1738,11 @@
       .hdsfd-deck-btn[data-deck="open"] { margin-left: auto; }
     }
     @media (max-width: 767px) {
-      /* On a phone the fixed orbit lands on the assistant's input row, and the
-         notes tab already has its own create controls. Other tabs keep it. */
-      body:has(#tab-notes.active) .hdsfd-orbit { display: none; }
+      /* On a phone the fixed orbit lands on the assistant composer or the task
+         header. Both of those tabs already own a create button, so the orbit
+         stays a desktop convenience. Other tabs keep it. */
+      body:has(#tab-notes.active) .hdsfd-orbit,
+      body:has(#tab-tasks-notes.active) .hdsfd-orbit { display: none; }
     }
 
     /* ===== ASSISTANT EMPTY STATE ===== */
@@ -1812,6 +1814,9 @@
       display: flex;
       pointer-events: auto;
     }
+    /* The quick-action orbit already covers an empty panel; showing the
+       in-card rail as well put two identical plus buttons in the same corner. */
+    body:has(.hdsfd-orbit:not(.hidden)) .hdsfd-plus-rail { display: none; }
     /* On phones this rail lands directly above the fixed quick-action orbit, so
        two identical plus buttons stacked. The orbit already covers both actions. */
     @media (max-width: 767px) {
@@ -2383,7 +2388,34 @@
       border-bottom: 1px solid var(--reskin-line) !important;
       border-radius: 12px !important;
     }
-    #dashboard .task-card input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--reskin-accent); }
+    #dashboard .task-card input[type="checkbox"] {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 22px;
+      height: 22px;
+      flex: 0 0 auto;
+      margin: 0;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background-color: rgba(255, 255, 255, 0.06);
+      background-repeat: no-repeat;
+      background-position: center;
+      background-size: 13px 10px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+      cursor: pointer;
+      transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+    }
+    #dashboard .task-card input[type="checkbox"]:hover { border-color: rgba(var(--lg3-accent-rgb), 0.65); }
+    #dashboard .task-card input[type="checkbox"]:checked {
+      background-color: rgba(var(--lg3-accent-rgb), 0.88);
+      border-color: rgba(var(--lg3-accent-rgb), 0.95);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='10' viewBox='0 0 13 10'%3E%3Cpath d='M1 5.2 4.6 8.8 12 1.4' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    }
+    #dashboard .task-card input[type="checkbox"]:active { transform: scale(0.9); }
+    #dashboard .task-card input[type="checkbox"]:focus-visible {
+      outline: 2px solid rgba(var(--lg3-accent-rgb), 0.8);
+      outline-offset: 2px;
+    }
     #schedule-cards-list > .glass {
       padding: 12px 10px !important;
       border-radius: 12px !important;
@@ -2927,6 +2959,57 @@
       transform: scale(var(--lg3-knob-x, 1.2), var(--lg3-knob-y, 0.92)) rotate(var(--lg3-knob-angle, 0deg));
       transition: transform 0.12s ease-out;
     }
+
+    /* Privacy switches used the browser's native checkbox: a tiny square that
+       ignored the glass rim and the spring language of every other control. */
+    .hdsfd-switch {
+      position: relative;
+      width: 40px;
+      height: 23px;
+      flex: 0 0 auto;
+      display: inline-flex;
+    }
+    .hdsfd-switch input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+      z-index: 2;
+    }
+    .hdsfd-switch-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(var(--lg3-surface-rgb), 0.58);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      transition: background 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    }
+    .hdsfd-switch-track::after {
+      content: '';
+      position: absolute;
+      width: 17px;
+      height: 17px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: linear-gradient(180deg, #fff, #d8d8e8);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+      transition: transform 0.24s cubic-bezier(0.22, 0.9, 0.3, 1.2);
+    }
+    .hdsfd-switch input:checked + .hdsfd-switch-track {
+      background: linear-gradient(160deg, rgba(var(--lg3-accent-rgb), 0.88), rgba(var(--lg3-accent-rgb), 0.58));
+      border-color: rgba(var(--lg3-accent-rgb), 0.72);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 18px rgba(var(--lg3-accent-rgb), 0.22);
+    }
+    .hdsfd-switch input:checked + .hdsfd-switch-track::after { transform: translateX(17px); }
+    .hdsfd-switch input:focus-visible + .hdsfd-switch-track {
+      outline: 2px solid rgba(var(--lg3-accent-rgb), 0.8);
+      outline-offset: 2px;
+    }
     /* One shared lens follows a press, stretches with pointer velocity and
        springs back when released. It is pointer-events:none, so the control's
        native click, focus and keyboard behavior are untouched. */
@@ -3009,14 +3092,19 @@
     .lg3-power-settings select {
       width: 100%;
       appearance: none;
-      background: rgba(0, 0, 0, 0.28);
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      background-color: rgba(var(--lg3-surface-rgb), 0.58);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23ffffff' stroke-opacity='.7' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 13px center;
+      background-size: 12px 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
       color: #fff;
       border-radius: 12px;
-      padding: 9px 12px;
+      padding: 9px 34px 9px 12px;
       font-size: 12px;
       font-weight: 700;
       outline: none;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.28);
       transition: border-color 0.2s ease, box-shadow 0.2s ease;
     }
     .lg3-power-settings select:focus {
@@ -3026,21 +3114,21 @@
     .lg3-power-settings option { background: #0b0f1f; color: #fff; }
     .lg3-power-notice {
       position: fixed;
-      left: 50%;
+      left: max(16px, env(safe-area-inset-left, 0px));
       bottom: calc(5.6rem + env(safe-area-inset-bottom, 0px));
       z-index: 100000;
-      width: min(430px, calc(100vw - 32px));
+      width: min(380px, calc(100vw - 32px));
       display: flex;
       align-items: center;
       gap: 10px;
       padding: 10px 12px;
       border-radius: 18px;
       opacity: 0;
-      transform: translate(-50%, 12px);
+      transform: translate(0, 12px);
       transition: opacity 0.26s ease, transform 0.26s cubic-bezier(0.22, 0.61, 0.36, 1);
       pointer-events: auto;
     }
-    .lg3-power-notice.is-shown { opacity: 1; transform: translate(-50%, 0); }
+    .lg3-power-notice.is-shown { opacity: 1; transform: translate(0, 0); }
     .lg3-power-notice-copy { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
     .lg3-power-notice-copy b { font-size: 11px; letter-spacing: 0.02em; color: #fff; }
     .lg3-power-notice-copy span { font-size: 10px; line-height: 1.4; color: rgba(255, 255, 255, 0.62); }
@@ -3067,7 +3155,14 @@
       color: rgba(255, 255, 255, 0.55);
     }
     @media (max-width: 640px) {
-      .lg3-power-notice { bottom: calc(5.2rem + env(safe-area-inset-bottom, 0px)); }
+      /* A persistent notice at the bottom covered the assistant composer on a
+         phone. Keep it under the header instead, where the composer never is. */
+      .lg3-power-notice {
+        top: calc(4.1rem + env(safe-area-inset-top, 0px));
+        bottom: auto;
+        transform: translate(0, -12px);
+      }
+      .lg3-power-notice.is-shown { transform: translate(0, 0); }
       .lg3-power-notice-copy span { font-size: 9.5px; }
     }
 
@@ -3509,10 +3604,10 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch mt-3">
+          <div id="focus-panel-grid" class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch mt-3">
             
             <!-- Left: Soundscape (Rain & Brown Noise always visible, YouTube expandable with Next/Prev and 10 history) -->
-            <div class="lg:col-span-4 order-4 lg:order-1 flex flex-col gap-4">
+            <div id="focus-soundscape-panel" class="lg:col-span-4 order-3 lg:order-1 flex flex-col gap-4">
               <div class="glass-card reskin-panel p-4 space-y-3.5 text-left h-full flex flex-col justify-between">
                 <div class="space-y-3">
                   <!-- Header -->
@@ -3595,7 +3690,7 @@
             </div>
 
             <!-- Center: Session Focus (Dynamic 120m Slider & Decimal Custom Stepper) -->
-            <div class="lg:col-span-5 order-2 lg:order-2 flex flex-col gap-4">
+            <div id="focus-timer-panel" class="lg:col-span-5 order-1 lg:order-2 flex flex-col gap-4">
               <div class="glass-card reskin-hero p-5 w-full h-full flex flex-col items-center justify-center min-h-[380px] text-center">
                 
                 <!-- Radial Timer Ring (With Sunlight Essence Glowing Aura) -->
@@ -3652,7 +3747,7 @@
             </div>
 
             <!-- Right: Live Schedule Notifications & Starred Tasks -->
-            <div class="lg:col-span-3 order-1 lg:order-3 flex flex-col gap-3">
+            <div id="focus-schedule-panel" class="lg:col-span-3 order-2 lg:order-3 flex flex-col gap-3">
               <!-- Live Schedule & Notifications Status Card -->
               <div class="glass-card reskin-panel p-3.5 text-left space-y-2.5">
                 <div class="border-b border-white/10 pb-1.5 flex justify-between items-center">
@@ -3969,7 +4064,7 @@
                 </div>
 
                 <div class="flex items-center gap-1 sm:gap-1.5 overflow-x-hidden">
-                  <button id="ai-pro-mode-toggle" type="button" onclick="toggleAIProMode()" aria-pressed="false" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 hover:text-amber-300 hover:border-amber-400/50 transition-all active:scale-95" title="Pro Cloud Mode is off: use the shared 10-key Google AI pool, then on-device WebLLM"><span class="hidden sm:inline">⚡ Pro Cloud Mode</span><span class="sm:hidden">⚡ Pro</span></button>
+                  <button id="ai-pro-mode-toggle" type="button" onclick="toggleAIProMode()" aria-pressed="false" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full whitespace-nowrap bg-white/5 border border-white/10 text-[10px] font-bold text-slate-400 hover:text-amber-300 hover:border-amber-400/50 transition-all active:scale-95" title="Pro Cloud Mode is off: use the shared 10-key Google AI pool, then on-device WebLLM"><span class="hidden sm:inline">⚡ Pro Cloud Mode</span><span class="sm:hidden">⚡ Pro</span></button>
                   <span id="ai-engine-badge" class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-bold text-emerald-300" title="Active AI engine">Gemini</span>
                   <span id="ai-context-badge" class="hidden lg:inline-flex items-center px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-semibold text-slate-400" title="Live workspace context"><svg class="hdsfd-icon"><use href="#i-list-todo"></use></svg> Context</span>
                   <div id="gemini-user-badge" class="flex items-center gap-1 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white/5 border border-white/10 text-[10px] sm:text-[11px] text-slate-300">
@@ -4311,7 +4406,10 @@
             <div class="glass p-4 rounded-2xl border border-white/10 space-y-2">
               <label class="text-xs font-bold text-white/70 uppercase tracking-wider block">AI Assistant Privacy</label>
               <label class="flex items-start gap-3 cursor-pointer">
-                <input id="ai-context-toggle" type="checkbox" checked onchange="setAIContext(this.checked)" class="mt-0.5 h-4 w-4 accent-purple-500">
+                <span class="hdsfd-switch mt-0.5">
+                  <input id="ai-context-toggle" type="checkbox" checked onchange="setAIContext(this.checked)">
+                  <span class="hdsfd-switch-track" aria-hidden="true"></span>
+                </span>
                 <span class="text-[11px] text-white/60 leading-relaxed">
                   Share workspace context with the AI assistant
                   <span class="block text-white/40 mt-0.5">When on, Gemini can read your tasks, notes, classes, exams, stats and music and run app commands. Turn it off for plain Gemini: no notes, tasks, classes, exams, stats, music or chat history are sent, and app commands will not run. Nothing in your workspace changes while it is off.</span>
@@ -4869,8 +4967,8 @@
     </div>
 
     <script src="vendor/katex/katex.min.js"></script>
-    <script src="app.js?v=7.3"></script>
+    <script src="app.js?v=7.5"></script>
   <script src="hdsfd-ui.js?v=2"></script>
-  <script type="module" src="liquid-glass.js?v=3.1.1"></script>
+  <script type="module" src="liquid-glass.js?v=3.1.4"></script>
   </body>
 </html>

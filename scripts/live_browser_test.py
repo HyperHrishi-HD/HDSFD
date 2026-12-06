@@ -28,6 +28,18 @@ def check(name, ok, detail=""):
         print(f"::error title=Live browser check::{name} | {str(detail)[:220]}")
 
 
+HEALTHY_BATTERY = (
+    "Object.defineProperty(navigator, 'getBattery', {configurable: true, value: () => "
+    "Promise.resolve({charging: true, level: 0.92, addEventListener() {}, removeEventListener() {}})});"
+)
+
+
+def healthy(context):
+    """Keep trigger tests deterministic; the battery test supplies its own."""
+    context.add_init_script(HEALTHY_BATTERY)
+    return context
+
+
 def login():
     username = "missionqa_ui_" + SUFFIX
     password = "MissionQA2026!"
@@ -55,9 +67,9 @@ def main():
         browser = playwright.chromium.launch(**launch)
 
         # ---------- desktop Settings glass ----------
-        desktop = browser.new_context(
+        desktop = healthy(browser.new_context(
             viewport={"width": 1440, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         page = desktop.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(4500)
@@ -250,10 +262,10 @@ def main():
         desktop.close()
 
         # ---------- reduced motion automatically enters Low Power Mode ----------
-        reduced = browser.new_context(
+        reduced = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1,
             service_workers="block", reduced_motion="reduce",
-        )
+        ))
         page = reduced.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(1600)
@@ -294,9 +306,9 @@ def main():
         reduced.close()
 
         # ---------- losing the WebGL context falls back to the CSS material ----------
-        lost = browser.new_context(
+        lost = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         page = lost.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(2200)
@@ -326,9 +338,9 @@ def main():
         lost.close()
 
         # ---------- WebGL loss while the user chose Off still explains fallback ----------
-        offlost = browser.new_context(
+        offlost = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         offlost.add_init_script("localStorage.setItem('hdsfd_low_power_mode', 'off')")
         page = offlost.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
@@ -349,9 +361,9 @@ def main():
         offlost.close()
 
         # ---------- low-core device starts in Low Power ----------
-        lowend = browser.new_context(
+        lowend = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         lowend.add_init_script("Object.defineProperty(navigator, 'hardwareConcurrency', {get: () => 2});")
         page = lowend.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
@@ -368,9 +380,9 @@ def main():
         lowend.close()
 
         # ---------- repeated uncaught errors trigger Low Power ----------
-        errors = browser.new_context(
+        errors = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         page = errors.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(2200)
@@ -389,9 +401,9 @@ def main():
         errors.close()
 
         # ---------- a crash-recovery reload enters Low Power ----------
-        crashed = browser.new_context(
+        crashed = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         crashed.add_init_script("sessionStorage.setItem('hdsfd_lg3_boot', '1')")
         page = crashed.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
@@ -429,9 +441,9 @@ def main():
         battery.close()
 
         # ---------- repeated long tasks during a scroll enter Low Power ----------
-        janky = browser.new_context(
+        janky = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         janky.add_init_script(
             "window.PerformanceObserver = class { constructor(cb) { window.__lg3LongTask = cb; } observe() {} disconnect() {} takeRecords() { return []; } };"
         )
@@ -460,9 +472,9 @@ def main():
         janky.close()
 
         # ---------- short desktop windows keep the dock off the Focus CTA ----------
-        short = browser.new_context(
+        short = healthy(browser.new_context(
             viewport={"width": 1280, "height": 720}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         page = short.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(2600)
@@ -483,9 +495,9 @@ def main():
         short.close()
 
         # ---------- sustained low frame rate auto-enables Low Power ----------
-        slow = browser.new_context(
+        slow = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         page = slow.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(2400)
@@ -509,13 +521,13 @@ def main():
 
         # ---------- mobile widths ----------
         for width in (360, 390, 430):
-            context = browser.new_context(
+            context = healthy(browser.new_context(
                 viewport={"width": width, "height": 800},
                 device_scale_factor=1,
                 is_mobile=True,
                 has_touch=True,
                 service_workers="block",
-            )
+            ))
             page = context.new_page()
             page.goto(BASE, wait_until="domcontentloaded")
             page.wait_for_timeout(2800)
@@ -609,9 +621,9 @@ def main():
             context.close()
 
         # ---------- guest music: the YouTube iframe stays invisible ----------
-        guest = browser.new_context(
+        guest = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         page = guest.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(3000)
@@ -642,13 +654,13 @@ def main():
         guest.close()
 
         # ---------- notes touch scroll at 390px ----------
-        context = browser.new_context(
+        context = healthy(browser.new_context(
             viewport={"width": 390, "height": 800},
             device_scale_factor=1,
             is_mobile=True,
             has_touch=True,
             service_workers="block",
-        )
+        ))
         page = context.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(2600)
@@ -696,9 +708,9 @@ def main():
         context.close()
 
         # ---------- password account: themes and music ----------
-        context = browser.new_context(
+        context = healthy(browser.new_context(
             viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
-        )
+        ))
         context.add_init_script(
             f"""localStorage.setItem('hdsfd_auth_token', {token!r});
                 localStorage.setItem('hdsfd_auth_user', {username!r});

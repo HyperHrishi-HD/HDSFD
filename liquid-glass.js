@@ -15,7 +15,7 @@
 
 import { VERT_SRC, FRAG_SRC } from './liquid-glass-shader.js';
 
-const VERSION = '3.1.1';
+const VERSION = '3.1.4';
 const SURFACE_SELECTOR = '.glass, .glass-card, .glass-panel, .glass-modal, .music-shell';
 const CONTROL_SELECTOR = 'button, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="color"]), select, textarea, input[type="range"], input[type="checkbox"], input[type="radio"]';
 const POWER_KEY = 'hdsfd_low_power_mode';
@@ -151,7 +151,6 @@ class PowerMode {
     this.reason = sessionStorage.getItem(POWER_REASON_KEY) || '';
     this.reasonAt = sessionStorage.getItem(POWER_REASON_KEY + '_at') || '';
     this.cssFallback = false;
-    this.bootedAt = performance.now();
     this.longTasks = [];
     this.errors = [];
     this.scrollingUntil = 0;
@@ -227,10 +226,9 @@ class PowerMode {
       }
     } catch (e) { /* not supported */ }
 
-    if (navigator.connection && navigator.connection.saveData) {
-      this.autoTrigger('Data Saver is enabled in the browser.');
-    }
-
+    // Browsers expose no OS battery-saver flag. The Battery API's low,
+    // unplugged signal is the closest standard detector; Do Not Track/Data
+    // Saver is a network preference and must not change rendering on its own.
     if (navigator.getBattery) {
       navigator.getBattery().then(battery => {
         const check = () => {
@@ -321,8 +319,7 @@ class PowerMode {
       } else {
         this.fpsStreak = 0;
       }
-      void source;
-    };
+      };
     requestAnimationFrame(tick);
   }
 
@@ -476,7 +473,6 @@ class LiquidGlassSystem {
     this.bgDirty = true;
     this.bgNeedsUpload = true;
     this.layoutDirty = true;
-    this.renderDirty = true;
     this.raf = 0;
     this.vw = 1;
     this.vh = 1;
@@ -497,7 +493,6 @@ class LiquidGlassSystem {
     this.drawCalls = 0;
     this.visibleCount = 0;
     this.lastRenderAt = 0;
-    this.lastScrollAt = 0;
     this.initialised = false;
     this.scanTimer = null;
     this.pointerQueued = false;
@@ -650,7 +645,6 @@ class LiquidGlassSystem {
     document.body.dataset.lg3Theme = key;
     document.body.dataset.lg3Preset = this.preset.id;
     this.bgDirty = true;
-    this.renderDirty = true;
     this.schedule('theme');
   }
 
@@ -701,7 +695,6 @@ class LiquidGlassSystem {
   bindScroll() {
     const onScroll = () => {
       this.layoutDirty = true;
-      this.lastScrollAt = performance.now();
       if (this.power) this.power.scrollingUntil = performance.now() + 1500;
       this.schedule('scroll');
     };
@@ -730,7 +723,7 @@ class LiquidGlassSystem {
     if (!svg) return;
     const rect = wrapper.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    const serial = svg.outerHTML.length + ':' + Math.round(rect.width) + 'x' + Math.round(rect.height) +
+    const serial = svg.outerHTML + ':' + Math.round(rect.width) + 'x' + Math.round(rect.height) +
       '@' + Math.round(rect.left) + ',' + Math.round(rect.top);
     if (serial === this.lastTreeSerial && this.treeImage) return;
     this.lastTreeSerial = serial;
@@ -766,10 +759,6 @@ class LiquidGlassSystem {
     if (scope.nodeType === 1 && scope.matches(SURFACE_SELECTOR)) add(scope);
     scope.querySelectorAll(SURFACE_SELECTOR).forEach(add);
     this.enhanceControls(scope);
-    // Some panels rebuild their controls by replacing a subtree the mutation
-    // observer does not own (auth badges, shop cards, generated rows). Sweep
-    // the document so every newly connected control joins the family once.
-    this.enhanceControls(document);
     for (const [el, surface] of this.surfaces) {
       if (!el.isConnected) {
         this.removeSurface(surface);
@@ -980,7 +969,6 @@ class LiquidGlassSystem {
     }
     this.surfaces.set(el, surface);
     this.layoutDirty = true;
-    this.renderDirty = true;
     this.schedule('register');
   }
 
@@ -1007,7 +995,6 @@ class LiquidGlassSystem {
     surface.el.classList.toggle('lg3-webgl', webgl);
     surface.el.classList.toggle('lg3-css', !webgl);
     if (webgl && !surface.cleanup) this.bindSurface(surface);
-    this.renderDirty = true;
   }
 
   bindSurface(surface) {
@@ -1019,12 +1006,10 @@ class LiquidGlassSystem {
       surface.pointer.x = clamp((event.clientX - r.left) / r.width, 0, 1);
       surface.pointer.y = clamp((event.clientY - r.top) / r.height, 0, 1);
       surface.targetHover = 1;
-      this.renderDirty = true;
       this.schedule('pointer');
     };
     const onEnter = () => {
       surface.targetHover = 1;
-      this.renderDirty = true;
       this.schedule('enter');
     };
     const onLeave = () => {
@@ -1070,7 +1055,6 @@ class LiquidGlassSystem {
     surface.el.classList.remove('lg3-surface', 'lg3-webgl', 'lg3-css');
     this.surfaces.delete(surface.el);
     this.layoutDirty = true;
-    this.renderDirty = true;
   }
 
   resize() {
@@ -1098,7 +1082,6 @@ class LiquidGlassSystem {
     if (this.gl) this.gl.viewport(0, 0, width, height);
     this.layoutDirty = true;
     this.bgDirty = true;
-    this.renderDirty = true;
     // A rotation or viewport resize moves the tree; recapture its wrapper so
     // the refraction does not keep drawing the old landscape geometry. The
     // delay lets responsive breakpoints and their transitions settle first.
@@ -1311,7 +1294,6 @@ class LiquidGlassSystem {
     let calls = 0;
     let visible = 0;
     let active = false;
-    let hasRipple = false;
     for (const surface of this.surfaces.values()) {
       if (!surface.webgl || !surface.visible) continue;
       if (surface.el.offsetParent === null) continue;
@@ -1336,7 +1318,6 @@ class LiquidGlassSystem {
           surface.ripple.alpha = Math.min(1, life);
           surface.ripple.radius = 0.04 + (1 - life) * 0.32;
           active = true;
-          hasRipple = true;
         } else {
           surface.ripple.alpha = 0;
           surface.ripple.until = 0;
@@ -1367,8 +1348,7 @@ class LiquidGlassSystem {
     this.drawCalls = calls;
     this.visibleCount = visible;
     this.lastRenderAt = performance.now();
-    this.renderDirty = false;
-    if (active || hasRipple || this.layoutDirty) this.schedule('motion');
+    if (active || this.layoutDirty) this.schedule('motion');
   }
 
   metrics() {

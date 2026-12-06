@@ -3393,6 +3393,27 @@ function switchTab(tab) {
   }
 }
 
+// CSS order made the timer first on a phone while the DOM still started with
+// the soundscape panel, so keyboard and screen-reader order disagreed with the
+// visible layout. Keep the DOM in the same order as the rendered panels.
+function syncFocusPanelOrder() {
+  const grid = document.getElementById('focus-panel-grid');
+  if (!grid) return;
+  const panels = ['focus-soundscape-panel', 'focus-timer-panel', 'focus-schedule-panel']
+    .map(id => document.getElementById(id));
+  if (panels.some(panel => !panel)) return;
+  const mobile = window.matchMedia && window.matchMedia('(max-width: 1023px)').matches;
+  const order = mobile ? [1, 2, 0] : [0, 1, 2];
+  order.forEach(index => grid.appendChild(panels[index]));
+}
+
+syncFocusPanelOrder();
+if (window.matchMedia) {
+  const focusPanelQuery = window.matchMedia('(max-width: 1023px)');
+  if (focusPanelQuery.addEventListener) focusPanelQuery.addEventListener('change', syncFocusPanelOrder);
+  else if (focusPanelQuery.addListener) focusPanelQuery.addListener(syncFocusPanelOrder);
+}
+
 function renderCurrentTab() {
   try {
     if (activeTab === 'focus') {
@@ -4124,8 +4145,8 @@ function updateAIContextBadge(context) {
     `${pick('classes', (context.schedule || []).length)} classes`,
     `${pick('exams', (context.exams || []).length)} exams`
   ];
-  badge.innerHTML = `${hdsfdIcon('list-todo')} ${parts.join(' · ')}`;
-  badge.title = 'The AI reads this live workspace snapshot on every message';
+  badge.innerHTML = `${hdsfdIcon('list-todo')} Context`;
+  badge.title = `Live workspace context: ${parts.join(' · ')}`;
 }
 
 // ===== AI TIERS: Puter Pro (opt-in) -> Google key pool -> WebLLM =====
