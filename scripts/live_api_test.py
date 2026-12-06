@@ -64,22 +64,30 @@ def main():
     build = get_json("/api/build", timeout=30)
     build_data = build.json() if build.headers.get("content-type", "").startswith("application/json") else {}
     live_hashes = build_data.get("files") if isinstance(build_data.get("files"), dict) else {}
+
+    def hashes(payload):
+        # The checkout may use CRLF while the Linux server stores LF. Compare
+        # content identity independent of that transport detail.
+        canonical = payload.replace(b"\r\n", b"\n")
+        return hashlib.sha256(payload).hexdigest(), hashlib.sha256(canonical).hexdigest()
+
     expected = {}
+    original = {}
     for name in ("app.py", "index.html", "app.js", "hdsfd-ui.js", "liquid-glass.js", "liquid-glass-shader.js"):
         with open(os.path.join(ROOT, name), "rb") as handle:
-            expected[name] = hashlib.sha256(handle.read()).hexdigest()
+            original[name], expected[name] = hashes(handle.read())
     check(
         "live build hashes match the repository HEAD",
-        build.status_code == 200 and live_hashes == expected,
+        build.status_code == 200 and all(live_hashes.get(name) in (original[name], expected[name]) for name in expected),
         {"status": build.status_code, "live": live_hashes, "expected": expected},
     )
     for route, name in (("/", "index.html"), ("/app.js", "app.js"), ("/hdsfd-ui.js", "hdsfd-ui.js"), ("/liquid-glass.js", "liquid-glass.js"), ("/liquid-glass-shader.js", "liquid-glass-shader.js")):
         served = requests.get(BASE + route + "?build=" + SUFFIX, timeout=30)
-        served_hash = hashlib.sha256(served.content).hexdigest()
+        served_hash = hashes(served.content)
         check(
             f"live {route} serves the HEAD {name}",
-            served.status_code == 200 and served_hash == expected[name],
-            {"status": served.status_code, "live": served_hash, "expected": expected[name]},
+            served.status_code == 200 and (served_hash[0] == original[name] or served_hash[1] == expected[name]),
+            {"status": served.status_code, "live": served_hash[1], "expected": expected[name]},
         )
 
     username = "missionqa_api_" + SUFFIX
