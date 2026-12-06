@@ -1,195 +1,1177 @@
-// ===== QUICKLIQUID SURFACES =====
-// Turns the existing .glass / .glass-card / .glass-panel / .glass-modal / .music-shell
-// surfaces into real refractive liquid-glass layers using the vendored quickLiquid
-// engine (MIT, /vendor/quick-liquid). The page keeps working exactly as before when
-// the engine is unavailable or the browser cannot do backdrop refraction.
+// ===== HDSFD LIQUID GLASS SYSTEM v3 =====
+// A site-wide liquid-glass material extracted from the MIT-licensed
+// Liquid Glass System v3.0 by Hasib (HM-dev3 / HM-dev3/liquid-glass).
 //
-// How it stays layout-safe: the surface's utility classes are split in two — geometry,
-// skin and state classes stay on the surface, while layout/typography/spacing classes
-// move onto the engine's content wrapper. That keeps every flex/grid/padding rule
-// identical while giving the engine its own stacking layer above the lens.
-(async () => {
-  let LiquidGlassEngine;
-  try {
-    ({ LiquidGlassEngine } = await import('./vendor/quick-liquid/index.mjs'));
-  } catch (error) {
-    console.warn('[liquid] engine unavailable, keeping CSS glass', error);
-    return;
+// One WebGL renderer draws every main-app glass surface into a single canvas
+// that sits above the living tree and below the content. Surfaces are drawn
+// from their real DOM rectangles, so a play, a tab switch, a theme change or a
+// scroll never stacks a backdrop-filter. The renderer sleeps when nothing moves
+// and wakes only for layout, pointer, theme or tree changes.
+//
+// Overlays that live above the app canvas (modals, menus, the music sheet, the
+// dock) use .lg3-css: the same presets, tints and rim model translated to a
+// static CSS material, never the old blur stack. Low Power Mode can move the
+// whole app to that same static material without changing any content.
+
+import { VERT_SRC, FRAG_SRC } from './liquid-glass-shader.js';
+
+const VERSION = '3.0.8';
+const SURFACE_SELECTOR = '.glass, .glass-card, .glass-panel, .glass-modal, .music-shell';
+const CONTROL_SELECTOR = 'button, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="color"]), select, textarea, input[type="range"]';
+const POWER_KEY = 'hdsfd_low_power_mode';
+const POWER_REASON_KEY = 'hdsfd_low_power_reason';
+const NOTICE_KEY = 'hdsfd_low_power_notice';
+const BOOT_KEY = 'hdsfd_lg3_boot';
+
+// Parameter sets from the studio. Only optics and motion are carried over;
+// the site's themes supply tint, accent and polarity.
+const PRESETS = {
+  obsidian: {
+    id: 'obsidian', name: 'Obsidian',
+    ior: 2.40, thickness: 40, bevel: 1.00, dispersion: 1.00, frost: 0.11,
+    caustic: 1.50, lensZoom: 1.24, tint: '#FFFFFF', tintDensity: 0.00,
+    specular: 0.00, fresnel: 0.02, lightAzimuth: 275, lightElevation: 10, liquidMotion: 0.45
+  },
+  ios26: {
+    id: 'ios26', name: 'iOS Bubble',
+    ior: 1.72, thickness: 32, bevel: 0.92, dispersion: 0.72, frost: 0.08,
+    caustic: 1.15, lensZoom: 1.32, tint: '#FFFFFF', tintDensity: 0.04,
+    specular: 0.36, fresnel: 0.42, lightAzimuth: 300, lightElevation: 38, liquidMotion: 0.70
+  },
+  crown: {
+    id: 'crown', name: 'Crystal',
+    ior: 1.54, thickness: 34, bevel: 0.88, dispersion: 0.65, frost: 0.04,
+    caustic: 1.25, lensZoom: 1.20, tint: '#FFFFFF', tintDensity: 0.05,
+    specular: 0.55, fresnel: 0.48, lightAzimuth: 315, lightElevation: 42, liquidMotion: 0.35
+  },
+  hydro: {
+    id: 'hydro', name: 'Hydro',
+    ior: 1.33, thickness: 42, bevel: 1.00, dispersion: 0.55, frost: 0.02,
+    caustic: 1.40, lensZoom: 1.36, tint: '#F0F9FF', tintDensity: 0.06,
+    specular: 0.48, fresnel: 0.38, lightAzimuth: 295, lightElevation: 45, liquidMotion: 0.85
+  },
+  burgundy: {
+    id: 'burgundy', name: 'Burgundy',
+    ior: 1.92, thickness: 36, bevel: 0.95, dispersion: 0.85, frost: 0.14,
+    caustic: 1.30, lensZoom: 1.22, tint: '#9E1B3B', tintDensity: 0.42,
+    specular: 0.28, fresnel: 0.32, lightAzimuth: 285, lightElevation: 24, liquidMotion: 0.50
+  },
+  frosted: {
+    id: 'frosted', name: 'Frosted',
+    ior: 1.48, thickness: 28, bevel: 0.72, dispersion: 0.32, frost: 0.62,
+    caustic: 0.50, lensZoom: 1.12, tint: '#F4F4F8', tintDensity: 0.18,
+    specular: 0.18, fresnel: 0.24, lightAzimuth: 310, lightElevation: 40, liquidMotion: 0.25
+  },
+  daylight: {
+    id: 'daylight', name: 'Daylight',
+    ior: 1.65, thickness: 32, bevel: 0.90, dispersion: 0.68, frost: 0.10,
+    caustic: 0.95, lensZoom: 1.28, tint: '#FFFFFF', tintDensity: 0.10,
+    specular: 0.44, fresnel: 0.38, lightAzimuth: 305, lightElevation: 44, liquidMotion: 0.55
+  },
+  eco: {
+    id: 'eco', name: 'Feather Eco',
+    ior: 1.50, thickness: 24, bevel: 0.85, dispersion: 0.00, frost: 0.00,
+    caustic: 0.60, lensZoom: 1.18, tint: '#FFFFFF', tintDensity: 0.04,
+    specular: 0.16, fresnel: 0.20, lightAzimuth: 285, lightElevation: 28, liquidMotion: 0.30
   }
+};
 
-  const GLASS_CLASSES = new Set(['glass', 'glass-card', 'glass-panel', 'glass-modal', 'music-shell']);
-  const KEEP_PREFIXES = [
-    'w-', 'h-', 'min-w-', 'min-h-', 'max-w-', 'max-h-', 'flex-1', 'flex-none', 'flex-shrink',
-    'flex-grow', 'shrink', 'grow', 'order-', 'col-', 'row-', 'z-', 'inset-', 'top-', 'left-',
-    'right-', 'bottom-', 'm-', 'mx-', 'my-', 'mt-', 'mb-', 'ml-', 'mr-',
-    'rounded', 'border', 'shadow', 'ring-', 'outline-', 'bg-', 'from-', 'via-', 'to-',
-    'overflow-', 'absolute', 'fixed', 'sticky', 'relative', 'hidden', 'block', 'inline-block',
-    'opacity-', 'pointer-events-', 'cursor-', 'group', 'peer',
-    'hover:', 'focus:', 'active:', 'disabled:', 'dark:'
-  ];
-  const KEEP_EXACT = new Set(['flex-1', 'flex-none', 'hidden', 'block', 'inline-block', 'relative', 'absolute', 'fixed', 'sticky', 'group', 'peer', 'rounded']);
-
-  const engines = new Map();
-  const lowPower = (navigator.hardwareConcurrency || 8) <= 4;
-  const smallScreen = window.matchMedia('(max-width: 720px)').matches;
-
-  function shouldKeep(cls) {
-    const base = cls.replace(/^(?:[a-z0-9-]+:)+/, '');
-    if (KEEP_EXACT.has(base)) return true;
-    return KEEP_PREFIXES.some(prefix => prefix.endsWith(':') ? cls.includes(prefix) || cls === prefix.slice(0, -1) : base.startsWith(prefix));
+// The eight live themes. Theme colours win over the preset's demo colours.
+const THEMES = {
+  midnight: {
+    preset: 'crown', accent: '#A855F7', tint: '#EDE9FE', veil: 0.17, polarity: 'dark',
+    bg: ['#090D1A', '#151336', '#240C33', '#10061E'], surface: '11,15,31'
+  },
+  obsidian: {
+    preset: 'obsidian', accent: '#C82B52', tint: '#F5F5F7', veil: 0.15, polarity: 'dark',
+    bg: ['#050608', '#11141A', '#1A1D26', '#0A0C10'], surface: '9,11,15'
+  },
+  cyber: {
+    preset: 'ios26', accent: '#E879F9', tint: '#F5E8FF', veil: 0.16, polarity: 'dark',
+    bg: ['#2E0854', '#831843', '#0F172A', '#0284C7'], surface: '16,10,36'
+  },
+  ocean: {
+    preset: 'hydro', accent: '#22D3EE', tint: '#E0F7FF', veil: 0.14, polarity: 'dark',
+    bg: ['#083344', '#0369A1', '#0D9488', '#075985'], surface: '5,22,36'
+  },
+  sunset: {
+    preset: 'burgundy', accent: '#FB923C', tint: '#FFE9DE', veil: 0.17, polarity: 'dark',
+    bg: ['#7C2D12', '#9A3412', '#831843', '#581C87'], surface: '28,12,24'
+  },
+  forest: {
+    preset: 'eco', accent: '#34D399', tint: '#E3FFF4', veil: 0.14, polarity: 'dark',
+    bg: ['#064E3B', '#047857', '#115E59', '#022C22'], surface: '5,24,22'
+  },
+  aurora: {
+    preset: 'crown', accent: '#5EEAD4', tint: '#E0FBFF', veil: 0.14, polarity: 'dark',
+    bg: ['#064E3B', '#0E7490', '#4338CA', '#1E1B4B'], surface: '7,20,38'
+  },
+  rose: {
+    preset: 'burgundy', accent: '#FB7185', tint: '#FFE4EF', veil: 0.17, polarity: 'dark',
+    bg: ['#4C0519', '#831843', '#3B0764', '#1E1B4B'], surface: '26,8,24'
   }
+};
 
-  function splitClasses(el) {
-    const kept = [];
-    const moved = [];
-    Array.from(el.classList).forEach(cls => {
-      if (GLASS_CLASSES.has(cls)) return;
-      (shouldKeep(cls) ? kept : moved).push(cls);
+const THEME_ALIASES = { cyberpunk: 'cyber' };
+const glReady = { value: false };
+
+const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function hexToRgb(hex) {
+  const clean = String(hex || '#FFFFFF').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean.padEnd(6, 'F');
+  const n = parseInt(full, 16) || 0xFFFFFF;
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function rgbCsv(hex) {
+  const rgb = hexToRgb(hex);
+  return `${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)}`;
+}
+
+function nowStamp() {
+  return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function themeName() {
+  const app = document.getElementById('app');
+  const match = app && String(app.className).match(/theme-([a-z0-9-]+)/i);
+  const raw = match ? match[1].toLowerCase() : 'midnight';
+  return THEME_ALIASES[raw] || (THEMES[raw] ? raw : 'midnight');
+}
+
+class PowerMode {
+  constructor(engine) {
+    this.engine = engine;
+    this.setting = localStorage.getItem(POWER_KEY) || 'auto';
+    if (!['auto', 'on', 'off'].includes(this.setting)) this.setting = 'auto';
+    this.active = this.setting === 'on';
+    this.autoTriggered = sessionStorage.getItem('hdsfd_lg3_auto') === '1';
+    this.reason = sessionStorage.getItem(POWER_REASON_KEY) || '';
+    this.reasonAt = sessionStorage.getItem(POWER_REASON_KEY + '_at') || '';
+    this.cssFallback = false;
+    this.bootedAt = performance.now();
+    this.longTasks = [];
+    this.errors = [];
+    this.scrollingUntil = 0;
+    this.readyAt = performance.now() + 7000;
+    this.fpsStreak = 0;
+    this.timer = null;
+    this.fpsRunning = false;
+    this.notice = null;
+    this.bindCrashWatch();
+    this.bindRuntimeTriggers();
+    this.inspectDevice();
+    if (this.setting === 'on') {
+      this.active = true;
+      this.reason = 'Turned on manually in Settings.';
+      this.reasonAt = nowStamp();
+    }
+    if (this.autoTriggered && this.setting === 'auto') {
+      this.active = true;
+    }
+    this.apply();
+    // Let the first paint, auth refresh and tree capture settle before judging
+    // the device. One short dip is not "sustained"; two consecutive windows
+    // below 45 fps are required before Low Power Mode turns itself on.
+    setTimeout(() => this.measureFps('boot'), 9000);
+    this.timer = setInterval(() => this.measureFps('periodic'), 12000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        this.updateSettings();
+        this.measureFps('visible');
+      }
     });
-    return { kept, moved };
   }
 
-  function roleOf(el) {
-    if (el.classList.contains('glass-modal')) return 'ultra';
-    if (el.classList.contains('glass-panel')) return 'thick';
-    if (el.classList.contains('music-shell')) return 'thick';
-    return 'regular';
+  bindCrashWatch() {
+    try {
+      if (sessionStorage.getItem(BOOT_KEY) === '1') {
+        this.autoTrigger('The page reloaded after a crash.');
+      }
+      sessionStorage.setItem(BOOT_KEY, '1');
+      window.addEventListener('beforeunload', () => {
+        try { sessionStorage.removeItem(BOOT_KEY); } catch (e) { /* private mode */ }
+      }, { passive: true });
+    } catch (e) { /* private mode */ }
   }
 
-  function enhance(el) {
-    if (!(el instanceof HTMLElement)) return;
-    if (el.dataset.ql === 'off' || engines.has(el)) return;
-    if (!el.isConnected || !el.offsetWidth || !el.offsetHeight) return;
-    // Settings nests many small glass rows inside one huge glass card. Running
-    // the QuickLiquid lens on the card and again on every row stacked a second
-    // tint/refraction layer, so the page read paler than every other surface.
-    // This tab keeps the existing CSS glass (same tint, opacity and 18px blur as
-    // the Task/Notes cards); every other page keeps the engine exactly as-is.
-    if (el.closest('#tab-settings')) return;
-
-    const width = el.offsetWidth;
-    const height = el.offsetHeight;
-    const area = width * height;
-    // Panels, cards and modals get the full treatment; small chips keep the CSS glass
-    // so a long task list does not spawn one engine per row.
-    const primary = el.classList.contains('glass-card') || el.classList.contains('glass-panel')
-      || el.classList.contains('glass-modal') || el.classList.contains('music-shell');
-    if (!primary && (width < 200 || height < 36)) return;
-
-    const { moved } = splitClasses(el);
-    const content = document.createElement('div');
-    content.className = ['ql-content', 'hdsfd-ql-content', ...moved].join(' ');
-    content.style.cssText = 'position:relative;z-index:10;box-sizing:border-box;width:100%;height:100%;min-width:0;min-height:0;';
-    while (el.firstChild) content.appendChild(el.firstChild);
-    el.classList.remove(...moved);
-    el.classList.add('hdsfd-liquid');
-    el.appendChild(content);
-
-    const computed = getComputedStyle(el);
-    const radius = parseFloat(computed.borderTopLeftRadius) || 24;
-    const tiny = area < 9000;
-    const light = lowPower || smallScreen || tiny;
+  bindRuntimeTriggers() {
+    window.addEventListener('error', () => this.noteError(), { passive: true });
+    window.addEventListener('unhandledrejection', () => this.noteError(), { passive: true });
 
     try {
-      const engine = new LiquidGlassEngine(el, {
-        material: roleOf(el),
-        appearance: 'dark',
-        borderRadius: Math.round(radius),
-        blur: light ? 6 : 10,
-        saturation: 1.6,
-        tint: '214, 226, 255',
-        tintOpacity: 0.055,
-        refractionStrength: light ? 0 : Math.min(20, Math.max(9, Math.round(width / 45))),
-        bezelWidth: Math.min(34, Math.max(18, Math.round(radius))),
-        chromaticAberration: 0.2,
-        elevation: 0.55,
-        quality: smallScreen ? 'low' : (light ? 'medium' : 'high'),
-        refractionMode: 'auto',
-        dynamicLighting: false,
-        respectPreferences: true
-      });
-      engines.set(el, engine);
-      el.dataset.qlEngine = 'quick-liquid';
-    } catch (error) {
-      // Put the surface back the way it was so the app never depends on the effect.
-      el.classList.remove('hdsfd-liquid');
-      content.classList.remove('ql-content', 'hdsfd-ql-content');
-      el.classList.add(...moved);
-      while (content.firstChild) el.insertBefore(content.firstChild, content);
-      content.remove();
-      el.dataset.qlFailed = '1';
-      console.warn('[liquid] surface skipped', error);
+      if ('PerformanceObserver' in window) {
+        const obs = new PerformanceObserver(list => {
+          const now = performance.now();
+          // Long tasks during the initial paint or while the app is doing a
+          // deliberate import are not glass-related. Count them only once the
+          // page is settled and only near a scroll gesture, where visible jank
+          // would actually be felt.
+          if (now < this.readyAt || now > this.scrollingUntil) return;
+          for (const entry of list.getEntries()) {
+            if (entry.duration < 50) continue;
+            this.longTasks.push(now);
+          }
+          this.longTasks = this.longTasks.filter(t => now - t < 9000);
+          if (this.longTasks.length >= 5) {
+            this.autoTrigger('Repeated long tasks while scrolling the glass.');
+          }
+        });
+        obs.observe({ entryTypes: ['longtask'] });
+      }
+    } catch (e) { /* not supported */ }
+
+    if (navigator.connection && navigator.connection.saveData) {
+      this.autoTrigger('Data Saver is enabled in the browser.');
     }
-  }
 
-  const observer = ('IntersectionObserver' in window)
-    ? new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (!entry.isIntersecting) return;
-        observer.unobserve(entry.target);
-        enhance(entry.target);
-      });
-    }, { rootMargin: '160px 0px' })
-    : null;
-
-  function inViewport(el) {
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0
-      && rect.bottom > -160 && rect.top < window.innerHeight + 160
-      && rect.right > 0 && rect.left < window.innerWidth;
-  }
-
-  function watch(el) {
-    if (!(el instanceof HTMLElement) || engines.has(el) || el.dataset.qlFailed === '1') return;
-    // On-screen surfaces are upgraded straight away (a background tab never fires
-    // IntersectionObserver); hidden tabs wait until they are actually shown.
-    if (!observer || inViewport(el)) {
-      if (el.offsetWidth && el.offsetHeight) enhance(el);
-      else if (observer) observer.observe(el);
-    } else {
-      observer.observe(el);
+    if (navigator.getBattery) {
+      navigator.getBattery().then(battery => {
+        const check = () => {
+          if (!battery.charging && battery.level <= 0.2) {
+            this.autoTrigger('The device battery is low and unplugged.');
+          }
+        };
+        check();
+        battery.addEventListener('levelchange', check);
+        battery.addEventListener('chargingchange', check);
+      }).catch(() => {});
     }
-  }
 
-  function scan(root) {
-    const scope = root && root.querySelectorAll ? root : document;
-    if (scope.nodeType === 1 && scope.matches('.glass, .glass-card, .glass-panel, .glass-modal, .music-shell')) watch(scope);
-    scope.querySelectorAll('.glass, .glass-card, .glass-panel, .glass-modal, .music-shell').forEach(watch);
-  }
-
-  function collectGarbage() {
-    engines.forEach((engine, el) => {
-      if (el.isConnected) return;
-      try { engine.destroy(); } catch (error) { /* already gone */ }
-      engines.delete(el);
+    this.engine.canvas.addEventListener('webglcontextlost', event => {
+      event.preventDefault();
+      this.fallback('The browser lost the WebGL context.');
+      this.autoTrigger('WebGL was lost while the glass was active.');
     });
   }
 
-  let scanTimer = null;
-  // Throttle, not debounce: the dashboard mutates constantly (clock, timers, music
-  // position), so a debounce would never fire and new surfaces would stay plain.
-  const reScan = () => {
-    if (scanTimer !== null) return;
-    scanTimer = setTimeout(() => {
-      scanTimer = null;
-      collectGarbage();
-      scan(document);
-    }, 300);
-  };
+  inspectDevice() {
+    if (!glReady.value) {
+      this.fallback('WebGL is unavailable in this browser.');
+      this.autoTrigger('WebGL is unavailable in this browser.');
+      return;
+    }
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.autoTrigger('The operating system asks for reduced motion.');
+    }
+    const cores = Number(navigator.hardwareConcurrency) || 0;
+    const memory = Number(navigator.deviceMemory) || 0;
+    if (cores > 0 && cores <= 2) {
+      this.autoTrigger('The device has very few CPU cores (' + cores + ').');
+    } else if (memory > 0 && memory <= 2) {
+      this.autoTrigger('The device reports very little memory (' + memory + ' GB).');
+    }
+    if (/Mobi|Android/i.test(navigator.userAgent || '')) {
+      try {
+        const ext = this.engine.gl && this.engine.gl.getExtension('WEBGL_debug_renderer_info');
+        const renderer = ext ? String(this.engine.gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : '';
+        if (/Adreno [3-5]\d\d|Mali-[T4]\d\d|PowerVR (SGX|GE)/i.test(renderer)) {
+          this.autoTrigger('The mobile GPU is a low-end class.');
+        }
+      } catch (e) { /* renderer info is optional */ }
+    }
+  }
 
-  scan(document);
-  new MutationObserver(reScan).observe(document.body, { childList: true, subtree: true });
-  // Tab switches only toggle classes, so watch those too: surfaces inside a hidden
-  // tab are upgraded the moment that tab is shown.
-  document.querySelectorAll('.tab-content').forEach(tab => {
-    new MutationObserver(reScan).observe(tab, { attributes: true, attributeFilter: ['class'] });
-  });
-  window.addEventListener('resize', reScan, { passive: true });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) reScan(); });
+  noteError() {
+    const now = performance.now();
+    this.errors.push(now);
+    this.errors = this.errors.filter(t => now - t < 10000);
+    if (this.errors.length >= 3) {
+      this.autoTrigger('Repeated uncaught errors in a short window.');
+    }
+  }
 
-  window.hdsfdLiquid = {
-    engines,
-    refresh: reScan,
-    metrics: () => (window.__QUICK_LIQUID__ ? window.__QUICK_LIQUID__.metrics() : null)
-  };
-})();
+  measureFps(source) {
+    if (this.fpsRunning || this.active || this.setting === 'off') return;
+    if (performance.now() < this.readyAt + 2000) return;
+    if (document.hidden || document.visibilityState !== 'visible') return;
+    this.fpsRunning = true;
+    const start = performance.now();
+    let frames = 0;
+    let last = start;
+    let worst = 0;
+    const tick = now => {
+      const delta = now - last;
+      last = now;
+      if (delta < 250) {
+        frames++;
+        if (delta > worst) worst = delta;
+      }
+      if (now - start < 3200) {
+        requestAnimationFrame(tick);
+        return;
+      }
+      this.fpsRunning = false;
+      const seconds = Math.max(0.5, (now - start) / 1000);
+      const fps = frames / seconds;
+      // A background/occluded tab can pause requestAnimationFrame entirely.
+      // That is not a slow device; never turn Low Power Mode on for it.
+      if (frames < 12 || seconds > 6) return;
+      if (fps < 45 && worst > 0 && !document.hidden) {
+        this.fpsStreak += 1;
+        if (this.fpsStreak >= 2) {
+          this.autoTrigger('Sustained low frame rate while the glass was active (' + Math.round(fps) + ' fps).');
+        }
+      } else {
+        this.fpsStreak = 0;
+      }
+      void source;
+    };
+    requestAnimationFrame(tick);
+  }
+
+  autoTrigger(reason) {
+    if (this.setting === 'off') return;
+    if (this.active && this.autoTriggered) {
+      this.reason = reason;
+      this.reasonAt = nowStamp();
+      this.persistReason();
+      this.updateSettings();
+      return;
+    }
+    if (this.active) return;
+    this.active = true;
+    this.autoTriggered = true;
+    this.reason = reason;
+    this.reasonAt = nowStamp();
+    try {
+      sessionStorage.setItem('hdsfd_lg3_auto', '1');
+    } catch (e) { /* private mode */ }
+    this.persistReason();
+    this.apply();
+    this.showNotice(reason);
+  }
+
+  fallback(reason) {
+    this.cssFallback = true;
+    this.engine.cssFallback = true;
+    document.body.classList.add('lg3-css-fallback');
+    if (!this.reason) {
+      this.reason = reason;
+      this.reasonAt = nowStamp();
+      this.persistReason();
+    }
+    this.updateSettings();
+  }
+
+  setMode(value) {
+    const next = ['auto', 'on', 'off'].includes(value) ? value : 'auto';
+    this.setting = next;
+    try { localStorage.setItem(POWER_KEY, next); } catch (e) { /* private mode */ }
+    if (next === 'on') {
+      this.active = true;
+      this.reason = 'Turned on manually in Settings.';
+      this.reasonAt = nowStamp();
+      this.persistReason();
+      this.apply();
+    } else if (next === 'off') {
+      this.active = false;
+      this.autoTriggered = false;
+      try { sessionStorage.removeItem('hdsfd_lg3_auto'); } catch (e) { /* private mode */ }
+      this.reason = 'Turned off in Settings.';
+      this.reasonAt = nowStamp();
+      this.persistReason();
+      this.apply();
+      this.hideNotice();
+    } else {
+      // Auto: keep the session's current state if it already triggered.
+      this.active = this.autoTriggered || this.cssFallback;
+      if (!this.active) {
+        this.reason = '';
+        this.reasonAt = '';
+        this.persistReason();
+      }
+      this.apply();
+      setTimeout(() => this.measureFps('manual-auto'), 1200);
+    }
+    this.updateSettings();
+  }
+
+  apply() {
+    document.body.classList.toggle('lg3-low', this.active);
+    if (this.cssFallback) document.body.classList.add('lg3-css-fallback');
+    this.engine.powerActive = this.active;
+    this.engine.applyPower();
+    this.updateSettings();
+  }
+
+  persistReason() {
+    try {
+      sessionStorage.setItem(POWER_REASON_KEY, this.reason || '');
+      sessionStorage.setItem(POWER_REASON_KEY + '_at', this.reasonAt || '');
+    } catch (e) { /* private mode */ }
+  }
+
+  showNotice(reason) {
+    try {
+      if (sessionStorage.getItem(NOTICE_KEY) === '1') return;
+    } catch (e) { /* private mode */ }
+    if (this.notice) return;
+    const notice = document.createElement('div');
+    notice.id = 'lg3-low-power-notice';
+    notice.className = 'lg3-surface lg3-css lg3-power-notice';
+    notice.setAttribute('role', 'status');
+    notice.innerHTML = '<div class="lg3-power-notice-copy"><b>Low power mode is on</b><span></span></div>' +
+      '<button type="button" data-lg3-power-off>Turn off</button>' +
+      '<button type="button" class="lg3-power-notice-close" aria-label="Dismiss" data-lg3-power-dismiss>×</button>';
+    notice.querySelector('span').textContent = reason || 'Turned on automatically to keep things smooth.';
+    notice.querySelector('[data-lg3-power-off]').addEventListener('click', () => this.setMode('off'));
+    notice.querySelector('[data-lg3-power-dismiss]').addEventListener('click', () => this.hideNotice());
+    document.body.appendChild(notice);
+    this.notice = notice;
+    try { sessionStorage.setItem(NOTICE_KEY, '1'); } catch (e) { /* private mode */ }
+    requestAnimationFrame(() => notice.classList.add('is-shown'));
+  }
+
+  hideNotice() {
+    if (!this.notice) return;
+    const node = this.notice;
+    this.notice = null;
+    node.classList.remove('is-shown');
+    setTimeout(() => node.remove(), 260);
+  }
+
+  updateSettings() {
+    const select = document.getElementById('lg3-power-mode');
+    if (select && select.value !== this.setting) select.value = this.setting;
+    const reason = document.getElementById('lg3-power-reason');
+    if (!reason) return;
+    if (this.setting === 'off') {
+      reason.textContent = 'Off · Glass animation and refraction stay on unless WebGL is unavailable.';
+    } else if (this.active) {
+      reason.textContent = (this.setting === 'on' ? 'On' : 'Auto') + ' · ' + (this.reason || 'Active for this session.') + (this.reasonAt ? ' (' + this.reasonAt + ')' : '');
+    } else {
+      reason.textContent = 'Auto · Monitoring frame rate, long tasks, WebGL and battery.';
+    }
+  }
+}
+
+class LiquidGlassSystem {
+  constructor() {
+    this.surfaces = new Map();
+    this.canvas = null;
+    this.gl = null;
+    this.program = null;
+    this.uniforms = {};
+    this.texture = null;
+    this.bgCanvas = document.createElement('canvas');
+    this.bgCtx = this.bgCanvas.getContext('2d', { alpha: false });
+    this.bgDirty = true;
+    this.bgNeedsUpload = true;
+    this.layoutDirty = true;
+    this.renderDirty = true;
+    this.raf = 0;
+    this.vw = 1;
+    this.vh = 1;
+    this.dpr = 1;
+    this.bgScale = 1;
+    this.theme = THEMES.midnight;
+    this.themeKey = 'midnight';
+    this.preset = PRESETS.crown;
+    this.powerActive = false;
+    this.powerDeep = false;
+    this.powerDeepTimer = null;
+    this.cssFallback = false;
+    this.treeImage = null;
+    this.treeRect = null;
+    this.treeOpacity = 0.35;
+    this.treeTimer = null;
+    this.lastTreeSerial = '';
+    this.drawCalls = 0;
+    this.visibleCount = 0;
+    this.lastRenderAt = 0;
+    this.lastScrollAt = 0;
+    this.initialised = false;
+    this.scanTimer = null;
+    this.pointerQueued = false;
+  }
+
+  init() {
+    if (this.initialised) return;
+    this.initialised = true;
+    this.mountCanvas();
+    this.initGL();
+    this.applyTheme();
+    this.power = new PowerMode(this);
+    this.scan(document);
+    this.observe();
+    this.resize();
+    this.captureTree();
+    this.schedule('boot');
+    window.addEventListener('resize', () => this.resize(), { passive: true });
+    window.addEventListener('orientationchange', () => this.resize(), { passive: true });
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', () => this.resize(), { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        this.layoutDirty = true;
+        this.schedule('visible');
+      }
+    });
+    this.bindScroll();
+    window.hdsfdGlass = {
+      version: VERSION,
+      system: this,
+      power: this.power,
+      refresh: () => this.scan(document),
+      metrics: () => this.metrics(),
+      renderNow: () => this.render(true)
+    };
+    window.hdsfdGlassPower = this.power;
+    console.info('[liquid-glass] v' + VERSION + ' ready; theme=' + this.themeKey + ', preset=' + this.preset.id);
+  }
+
+  mountCanvas() {
+    const layer = document.getElementById('sanctuary-tree-layer');
+    if (!layer) return;
+    const canvas = document.createElement('canvas');
+    canvas.id = 'lg3-main-canvas';
+    canvas.className = 'lg3-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    layer.appendChild(canvas);
+    this.canvas = canvas;
+  }
+
+  initGL() {
+    if (!this.canvas) return;
+    const opts = {
+      alpha: true, premultipliedAlpha: true, antialias: false, depth: false,
+      stencil: false, preserveDrawingBuffer: false, powerPreference: 'low-power'
+    };
+    const gl = this.canvas.getContext('webgl2', opts)
+      || this.canvas.getContext('webgl', opts)
+      || this.canvas.getContext('experimental-webgl', opts);
+    if (!gl) {
+      this.webglFailed = true;
+      glReady.value = false;
+      return;
+    }
+    const compile = (type, source) => {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        console.warn('[liquid-glass] shader error', gl.getShaderInfoLog(shader));
+        return null;
+      }
+      return shader;
+    };
+    const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
+    const fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
+    if (!vs || !fs) return;
+    const program = gl.createProgram();
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.warn('[liquid-glass] link error', gl.getProgramInfoLog(program));
+      return;
+    }
+    gl.useProgram(program);
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]), gl.STATIC_DRAW);
+    const pos = gl.getAttribLocation(program, 'a_pos');
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const names = [
+      'u_bg', 'u_rect', 'u_size', 'u_pointer', 'u_tilt', 'u_hover', 'u_press',
+      'u_time', 'u_type', 'u_ior', 'u_thickness', 'u_bevel', 'u_dispersion',
+      'u_frost', 'u_caustic', 'u_lensZoom', 'u_tint', 'u_tintDensity',
+      'u_specular', 'u_fresnel', 'u_lightDir', 'u_radiusNorm',
+      'u_liquidMotion', 'u_ripple', 'u_quality', 'u_lightMode',
+      'u_edgeBorder', 'u_minRim', 'u_veilAlpha', 'u_contour'
+    ];
+    for (const name of names) this.uniforms[name] = gl.getUniformLocation(program, name);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.clearColor(0, 0, 0, 0);
+    this.gl = gl;
+    this.program = program;
+    this.texture = texture;
+    this.webglFailed = false;
+    glReady.value = true;
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.initGL();
+      // A restored context can leave Low Power Mode on, but it must leave the
+      // dead CSS fallback; the frozen WebGL material is cheaper and clearer.
+      this.cssFallback = false;
+      document.body.classList.remove('lg3-css-fallback');
+      if (this.power) {
+        this.power.cssFallback = false;
+        this.power.setMode(this.power.setting);
+      }
+      this.resize();
+      this.schedule('context-restored');
+    });
+  }
+
+  applyTheme() {
+    const key = themeName();
+    const theme = THEMES[key] || THEMES.midnight;
+    this.themeKey = key;
+    this.theme = theme;
+    this.preset = PRESETS[theme.preset] || PRESETS.crown;
+    const root = document.documentElement.style;
+    root.setProperty('--lg3-accent', theme.accent);
+    root.setProperty('--lg3-accent-rgb', rgbCsv(theme.accent));
+    root.setProperty('--lg3-tint', theme.tint);
+    root.setProperty('--lg3-tint-rgb', rgbCsv(theme.tint));
+    root.setProperty('--lg3-surface-rgb', theme.surface);
+    root.setProperty('--lg3-preset', this.preset.id);
+    root.setProperty('--lg3-veil', String(theme.veil));
+    document.body.dataset.lg3Theme = key;
+    this.bgDirty = true;
+    this.renderDirty = true;
+    this.schedule('theme');
+  }
+
+  observe() {
+    const app = document.getElementById('app');
+    if (app) {
+      new MutationObserver(() => {
+        const key = themeName();
+        if (key !== this.themeKey) this.applyTheme();
+        else this.schedule('class');
+      }).observe(app, { attributes: true, attributeFilter: ['class'] });
+    }
+    new MutationObserver(() => this.queueScan()).observe(document.body, { childList: true, subtree: true });
+    document.querySelectorAll('.tab-content').forEach(tab => {
+      new MutationObserver(() => {
+        this.layoutDirty = true;
+        this.schedule('tab');
+      }).observe(tab, { attributes: true, attributeFilter: ['class'] });
+    });
+    const tree = document.getElementById('tree-svg-wrapper');
+    if (tree) {
+      new MutationObserver(() => this.queueTree()).observe(tree, { childList: true, subtree: true });
+    }
+  }
+
+  bindScroll() {
+    const onScroll = () => {
+      this.layoutDirty = true;
+      this.lastScrollAt = performance.now();
+      if (this.power) this.power.scrollingUntil = performance.now() + 1500;
+      this.schedule('scroll');
+    };
+    const content = document.getElementById('content-area');
+    if (content) content.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+  }
+
+  queueScan() {
+    if (this.scanTimer) return;
+    this.scanTimer = setTimeout(() => {
+      this.scanTimer = null;
+      this.scan(document);
+    }, 180);
+  }
+
+  queueTree() {
+    clearTimeout(this.treeTimer);
+    this.treeTimer = setTimeout(() => this.captureTree(), 260);
+  }
+
+  captureTree() {
+    const wrapper = document.getElementById('tree-svg-wrapper');
+    if (!wrapper) return;
+    const svg = wrapper.querySelector('svg');
+    if (!svg) return;
+    const rect = wrapper.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const serial = svg.outerHTML.length + ':' + Math.round(rect.width) + 'x' + Math.round(rect.height);
+    if (serial === this.lastTreeSerial && this.treeImage) return;
+    this.lastTreeSerial = serial;
+    const clone = svg.cloneNode(true);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.setAttribute('width', String(Math.max(1, Math.round(rect.width))));
+    clone.setAttribute('height', String(Math.max(1, Math.round(rect.height))));
+    clone.querySelectorAll('[class]').forEach(node => node.removeAttribute('class'));
+    let markup = '';
+    try { markup = new XMLSerializer().serializeToString(clone); } catch (e) { return; }
+    const blob = new Blob([markup], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const image = new Image();
+    const opacity = parseFloat(getComputedStyle(wrapper).opacity);
+    image.onload = () => {
+      this.treeImage = image;
+      this.treeRect = rect;
+      this.treeOpacity = Number.isFinite(opacity) ? opacity : 0.35;
+      this.bgDirty = true;
+      this.schedule('tree');
+      URL.revokeObjectURL(url);
+    };
+    image.onerror = () => URL.revokeObjectURL(url);
+    image.src = url;
+  }
+
+  scan(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    const add = el => this.register(el);
+    if (scope.nodeType === 1 && scope.matches(SURFACE_SELECTOR)) add(scope);
+    scope.querySelectorAll(SURFACE_SELECTOR).forEach(add);
+    this.enhanceControls(scope);
+    // Some panels rebuild their controls by replacing a subtree the mutation
+    // observer does not own (auth badges, shop cards, generated rows). Sweep
+    // the document so every newly connected control joins the family once.
+    this.enhanceControls(document);
+    for (const [el, surface] of this.surfaces) {
+      if (!el.isConnected) {
+        this.removeSurface(surface);
+      }
+    }
+  }
+
+  isFixedLayer(el) {
+    let node = el;
+    while (node && node !== document.body && node !== document.documentElement) {
+      if (node.id === 'sanctuary-tree-layer') return false;
+      if (node.classList && node.classList.contains('fixed')) return true;
+      // Some overlays (toast region, picker sheets) are fixed in CSS rather
+      // than with a Tailwind class. They sit above the main canvas and must use
+      // the static material.
+      if (node.nodeType === 1 && getComputedStyle(node).position === 'fixed') return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  wantsWebgl(el, area, height) {
+    if (!this.gl || this.webglFailed) return false;
+    if (el.matches('.glass-modal, .music-shell')) return false;
+    if (this.isFixedLayer(el)) return false;
+    if (area < 5200 || height < 44) return false;
+    if (el.parentElement) {
+      const parent = el.parentElement.closest(SURFACE_SELECTOR);
+      if (parent && parent !== el) return false;
+    }
+    return true;
+  }
+
+  register(el) {
+    if (!(el instanceof HTMLElement) || this.surfaces.has(el)) return;
+    if (el.dataset.lg3Off === '1') return;
+    const rect = el.getBoundingClientRect();
+    const surface = {
+      el, webgl: false, pending: false, rect: { left: 0, top: 0, width: 0, height: 0 },
+      radius: 16, type: 0, visible: false, hover: 0, targetHover: 0,
+      press: 0, targetPress: 0, pointer: { x: 0.5, y: 0.5 },
+      tilt: { x: 0, y: 0 }, ripple: { x: 0.5, y: 0.5, radius: 0, alpha: 0 },
+      cleanup: null
+    };
+    el.classList.add('lg3-surface');
+    if (rect.width >= 4 && rect.height >= 4) {
+      surface.webgl = this.wantsWebgl(el, rect.width * rect.height, rect.height);
+      el.classList.toggle('lg3-webgl', surface.webgl);
+      el.classList.toggle('lg3-css', !surface.webgl);
+      if (surface.webgl) this.bindSurface(surface);
+    } else {
+      // A surface inside a hidden tab has no measurable box yet. Wait until
+      // the tab is shown before deciding between the live lens and the static
+      // material; otherwise the Settings card would stay CSS forever.
+      surface.pending = true;
+      el.classList.add('lg3-css');
+    }
+    this.surfaces.set(el, surface);
+    this.layoutDirty = true;
+    this.renderDirty = true;
+    this.schedule('register');
+  }
+
+  enhanceControls(root) {
+    const scope = root && root.querySelectorAll ? root : document;
+    const add = el => {
+      if (el.dataset.lg3Off === '1') return;
+      // Re-check the live class list: the app rewrites className on auth badges
+      // and shop cards after they render, which would otherwise erase the
+      // control class even though this element was already seen.
+      if (!el.classList.contains('lg3-control')) el.classList.add('lg3-control');
+      if (el.matches('input[type="range"]') && !el.classList.contains('lg3-control-range')) {
+        el.classList.add('lg3-control-range');
+      }
+    };
+    if (scope.nodeType === 1 && scope.matches(CONTROL_SELECTOR)) add(scope);
+    scope.querySelectorAll(CONTROL_SELECTOR).forEach(add);
+  }
+
+  upgradeSurface(surface, rect) {
+    const webgl = this.wantsWebgl(surface.el, rect.width * rect.height, rect.height);
+    surface.webgl = webgl;
+    surface.pending = false;
+    surface.el.classList.toggle('lg3-webgl', webgl);
+    surface.el.classList.toggle('lg3-css', !webgl);
+    if (webgl && !surface.cleanup) this.bindSurface(surface);
+    this.renderDirty = true;
+  }
+
+  bindSurface(surface) {
+    const el = surface.el;
+    const onMove = event => {
+      if (this.powerActive) return;
+      const r = surface.rect;
+      if (r.width < 2 || r.height < 2) return;
+      surface.pointer.x = clamp((event.clientX - r.left) / r.width, 0, 1);
+      surface.pointer.y = clamp((event.clientY - r.top) / r.height, 0, 1);
+      surface.targetHover = 1;
+      this.renderDirty = true;
+      this.schedule('pointer');
+    };
+    const onEnter = () => {
+      surface.targetHover = 1;
+      this.renderDirty = true;
+      this.schedule('enter');
+    };
+    const onLeave = () => {
+      surface.targetHover = 0;
+      surface.targetPress = 0;
+      this.schedule('leave');
+    };
+    const onDown = event => {
+      if (this.powerActive) return;
+      const r = surface.rect;
+      if (r.width > 1 && r.height > 1) {
+        surface.ripple.x = clamp((event.clientX - r.left) / r.width, 0, 1);
+        surface.ripple.y = clamp((event.clientY - r.top) / r.height, 0, 1);
+        surface.ripple.radius = 0;
+        surface.ripple.alpha = 1;
+      }
+      surface.targetPress = 1;
+      this.schedule('down');
+    };
+    const onUp = () => {
+      surface.targetPress = 0;
+      this.schedule('up');
+    };
+    el.addEventListener('pointermove', onMove, { passive: true });
+    el.addEventListener('pointerenter', onEnter, { passive: true });
+    el.addEventListener('pointerleave', onLeave, { passive: true });
+    el.addEventListener('pointerdown', onDown, { passive: true });
+    window.addEventListener('pointerup', onUp, { passive: true });
+    surface.cleanup = () => {
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerenter', onEnter);
+      el.removeEventListener('pointerleave', onLeave);
+      el.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }
+
+  removeSurface(surface) {
+    if (surface.cleanup) surface.cleanup();
+    surface.el.classList.remove('lg3-surface', 'lg3-webgl', 'lg3-css');
+    this.surfaces.delete(surface.el);
+    this.layoutDirty = true;
+    this.renderDirty = true;
+  }
+
+  resize() {
+    if (!this.canvas) return;
+    this.vw = Math.max(1, window.innerWidth);
+    this.vh = Math.max(1, window.innerHeight);
+    const raw = window.devicePixelRatio || 1;
+    const economy = this.powerActive && this.powerDeep ? 0.62 : 1;
+    const cap = this.powerActive && this.powerDeep ? 1.0 : 1.35;
+    this.dpr = Math.max(0.62, Math.min(raw, cap) * economy);
+    let width = Math.max(1, Math.floor(this.vw * this.dpr));
+    let height = Math.max(1, Math.floor(this.vh * this.dpr));
+    const maxPixels = 3_200_000;
+    if (width * height > maxPixels) {
+      const shrink = Math.sqrt(maxPixels / (width * height));
+      width = Math.max(1, Math.floor(width * shrink));
+      height = Math.max(1, Math.floor(height * shrink));
+      this.dpr *= shrink;
+    }
+    this.canvas.width = width;
+    this.canvas.height = height;
+    this.bgScale = Math.max(0.55, Math.min(raw, 1.25));
+    this.bgCanvas.width = Math.max(1, Math.floor(this.vw * this.bgScale));
+    this.bgCanvas.height = Math.max(1, Math.floor(this.vh * this.bgScale));
+    if (this.gl) this.gl.viewport(0, 0, width, height);
+    this.layoutDirty = true;
+    this.bgDirty = true;
+    this.renderDirty = true;
+    this.schedule('resize');
+  }
+
+  createBackdrop() {
+    const ctx = this.bgCtx;
+    const w = this.vw;
+    const h = this.vh;
+    const theme = this.theme;
+    ctx.setTransform(this.bgScale, 0, 0, this.bgScale, 0, 0);
+    const gradient = ctx.createLinearGradient(0, h, w, 0);
+    theme.bg.forEach((color, index) => gradient.addColorStop(index / (theme.bg.length - 1), color));
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, w, h);
+
+    const accent = hexToRgb(theme.accent);
+    const orbs = [
+      { x: w * 0.16, y: h * 0.24, r: Math.max(w, h) * 0.42, a: 0.16 },
+      { x: w * 0.84, y: h * 0.72, r: Math.max(w, h) * 0.38, a: 0.12 },
+      { x: w * 0.55, y: h * 0.50, r: Math.max(w, h) * 0.28, a: 0.07 }
+    ];
+    for (const orb of orbs) {
+      const radial = ctx.createRadialGradient(orb.x, orb.y, 0, orb.x, orb.y, orb.r);
+      radial.addColorStop(0, 'rgba(' + accent.map(c => Math.round(c * 255)).join(',') + ',' + orb.a + ')');
+      radial.addColorStop(1, 'rgba(' + accent.map(c => Math.round(c * 255)).join(',') + ',0)');
+      ctx.fillStyle = radial;
+      ctx.beginPath();
+      ctx.arc(orb.x, orb.y, orb.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (this.treeImage && this.treeRect) {
+      ctx.save();
+      ctx.globalAlpha = clamp(this.treeOpacity || 0.35, 0.1, 0.6);
+      const r = this.treeRect;
+      ctx.drawImage(this.treeImage, r.left, r.top, r.width, r.height);
+      ctx.restore();
+    }
+
+    const vignette = ctx.createRadialGradient(w * 0.5, h * 0.42, h * 0.2, w * 0.5, h * 0.5, Math.max(w, h) * 0.8);
+    vignette.addColorStop(0, 'rgba(0,0,0,0)');
+    vignette.addColorStop(1, 'rgba(0,0,0,0.22)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
+    this.bgDirty = false;
+    this.bgNeedsUpload = true;
+  }
+
+  applyPower() {
+    if (this.power && this.power.cssFallback) this.cssFallback = true;
+    clearTimeout(this.powerDeepTimer);
+    if (this.powerActive) {
+      // Step 1 freezes refraction/specular at full resolution. Step 2 is deep
+      // power: lower the render resolution after the freeze has settled.
+      this.powerDeep = false;
+      this.powerDeepTimer = setTimeout(() => {
+        if (!this.powerActive) return;
+        this.powerDeep = true;
+        this.resize();
+        this.schedule('power-deep');
+      }, 1200);
+    } else {
+      this.powerDeep = false;
+    }
+    this.resize();
+    this.schedule('power');
+  }
+
+  layout() {
+    for (const surface of this.surfaces.values()) {
+      const el = surface.el;
+      const hidden = el.offsetParent === null || el.closest('[data-modal-hidden="true"]');
+      if (surface.pending) {
+        if (hidden) {
+          surface.visible = false;
+          continue;
+        }
+        const pendingRect = el.getBoundingClientRect();
+        if (pendingRect.width > 2 && pendingRect.height > 2) {
+          this.upgradeSurface(surface, pendingRect);
+        }
+      }
+      if (!surface.webgl) continue;
+      if (hidden) {
+        surface.visible = false;
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      surface.rect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+      const visible = rect.width > 2 && rect.height > 2 &&
+        rect.left < this.vw + 80 && rect.top < this.vh + 80 &&
+        rect.left + rect.width > -80 && rect.top + rect.height > -80;
+      surface.visible = visible;
+      if (!visible) continue;
+      const style = getComputedStyle(el);
+      const radius = parseFloat(style.borderTopLeftRadius) || 16;
+      surface.radius = clamp(radius, 4, Math.min(rect.width, rect.height) * 0.5);
+      surface.type = surface.radius > Math.min(rect.width, rect.height) * 0.44 ? 1 : 0;
+      surface.opacity = parseFloat(style.opacity);
+    }
+    this.layoutDirty = false;
+  }
+
+  schedule(reason) {
+    if (this.raf) return;
+    if (document.hidden) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      this.render();
+    });
+    void reason;
+  }
+
+  render(force) {
+    if (!this.gl || !this.program) return;
+    if (this.cssFallback) {
+      if (this.canvas) this.canvas.style.display = 'none';
+      return;
+    }
+    if (this.powerActive) {
+      // Low power freezes refraction: one static render, no springs, no hover.
+      for (const surface of this.surfaces.values()) {
+        surface.hover = 0;
+        surface.press = 0;
+        surface.tilt.x = 0;
+        surface.tilt.y = 0;
+        surface.ripple.alpha = 0;
+      }
+    }
+    if (this.layoutDirty) this.layout();
+    if (this.bgDirty) this.createBackdrop();
+    const gl = this.gl;
+    const u = this.uniforms;
+    const width = this.canvas.width;
+    const height = this.canvas.height;
+    if (!width || !height) return;
+
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    if (this.bgNeedsUpload) {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.bgCanvas);
+      this.bgNeedsUpload = false;
+    }
+    gl.uniform1i(u.u_bg, 0);
+
+    const tint = hexToRgb(this.theme.tint);
+    const az = this.preset.lightAzimuth * Math.PI / 180;
+    const el = this.preset.lightElevation * Math.PI / 180;
+    const lx = Math.cos(az) * Math.cos(el);
+    const ly = Math.sin(az) * Math.cos(el);
+    const lz = Math.max(0.15, Math.sin(el));
+    gl.uniform1f(u.u_time, performance.now() * 0.001);
+    gl.uniform1f(u.u_ior, this.preset.ior);
+    gl.uniform1f(u.u_thickness, this.preset.thickness);
+    gl.uniform1f(u.u_bevel, this.preset.bevel);
+    gl.uniform1f(u.u_dispersion, this.powerActive ? 0 : this.preset.dispersion);
+    gl.uniform1f(u.u_frost, Math.min(0.42, this.preset.frost + 0.04));
+    gl.uniform1f(u.u_caustic, this.preset.caustic);
+    gl.uniform3f(u.u_tint, tint[0], tint[1], tint[2]);
+    gl.uniform1f(u.u_tintDensity, this.preset.tintDensity);
+    gl.uniform1f(u.u_specular, this.preset.specular);
+    gl.uniform1f(u.u_fresnel, this.preset.fresnel);
+    gl.uniform1f(u.u_liquidMotion, this.powerActive ? 0 : this.preset.liquidMotion);
+    gl.uniform1f(u.u_quality, this.powerActive ? 0 : 1);
+    gl.uniform1f(u.u_lightMode, this.theme.polarity === 'light' ? 1 : 0);
+    gl.uniform1f(u.u_edgeBorder, 0.30);
+    gl.uniform1f(u.u_contour, 0.35);
+    gl.uniform3f(u.u_lightDir, lx, ly, lz);
+
+    let calls = 0;
+    let visible = 0;
+    let active = false;
+    let hasRipple = false;
+    for (const surface of this.surfaces.values()) {
+      if (!surface.webgl || !surface.visible) continue;
+      if (surface.el.offsetParent === null) continue;
+      visible++;
+      const r = surface.rect;
+      if (r.width < 2 || r.height < 2) continue;
+      const targetHover = this.powerActive ? 0 : surface.targetHover;
+      const targetPress = this.powerActive ? 0 : surface.targetPress;
+      surface.hover = lerp(surface.hover, targetHover, this.powerActive ? 1 : 0.28);
+      surface.press = lerp(surface.press, targetPress, this.powerActive ? 1 : 0.36);
+      const tiltX = surface.hover > 0.02 ? (surface.pointer.x - 0.5) * 0.6 : 0;
+      const tiltY = surface.hover > 0.02 ? (surface.pointer.y - 0.5) * 0.6 : 0;
+      surface.tilt.x = lerp(surface.tilt.x, tiltX, 0.22);
+      surface.tilt.y = lerp(surface.tilt.y, tiltY, 0.22);
+      if (Math.abs(surface.hover - targetHover) > 0.01 ||
+          Math.abs(surface.press - targetPress) > 0.01 ||
+          Math.abs(surface.tilt.x - tiltX) > 0.005 ||
+          Math.abs(surface.tilt.y - tiltY) > 0.005) active = true;
+      if (surface.ripple.alpha > 0.002) {
+        surface.ripple.radius += 0.04;
+        surface.ripple.alpha *= 0.90;
+        active = true;
+        hasRipple = true;
+      }
+
+      const minDim = Math.max(1, Math.min(r.width, r.height));
+      const radNorm = clamp(surface.radius / minDim, 0.03, 0.49);
+      const hoverLightX = lx + (surface.hover * (surface.pointer.x - 0.5) * 0.9);
+      const hoverLightY = ly + (surface.hover * (surface.pointer.y - 0.5) * 0.9);
+      gl.uniform4f(u.u_rect, r.left / this.vw, r.top / this.vh, r.width / this.vw, r.height / this.vh);
+      gl.uniform2f(u.u_size, r.width, r.height);
+      gl.uniform2f(u.u_pointer, surface.pointer.x, surface.pointer.y);
+      gl.uniform2f(u.u_tilt, surface.tilt.x, surface.tilt.y);
+      gl.uniform1f(u.u_hover, surface.hover);
+      gl.uniform1f(u.u_press, surface.press);
+      gl.uniform1f(u.u_type, surface.type);
+      gl.uniform1f(u.u_lensZoom, 1 + (this.preset.lensZoom - 1) * 0.42);
+      gl.uniform3f(u.u_lightDir, hoverLightX, hoverLightY, lz);
+      gl.uniform1f(u.u_radiusNorm, radNorm);
+      gl.uniform4f(u.u_ripple, surface.ripple.x, surface.ripple.y, surface.ripple.radius, surface.ripple.alpha);
+      gl.uniform1f(u.u_minRim, 0.30);
+      gl.uniform1f(u.u_veilAlpha, clamp(this.theme.veil + 0.035, 0.10, 0.34));
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      calls++;
+    }
+    if (this.canvas) this.canvas.style.display = 'block';
+    this.drawCalls = calls;
+    this.visibleCount = visible;
+    this.lastRenderAt = performance.now();
+    this.renderDirty = false;
+    if (active || hasRipple || this.layoutDirty) this.schedule('motion');
+  }
+
+  metrics() {
+    return {
+      version: VERSION,
+      webgl: !!this.gl && !this.webglFailed,
+      cssFallback: this.cssFallback || !this.gl,
+      theme: this.themeKey,
+      preset: this.preset.id,
+      surfaces: this.surfaces.size,
+      webglSurfaces: Array.from(this.surfaces.values()).filter(s => s.webgl).length,
+      cssSurfaces: Array.from(this.surfaces.values()).filter(s => !s.webgl).length,
+      visible: this.visibleCount,
+      drawCalls: this.drawCalls,
+      power: this.power ? this.power.setting : 'auto',
+      powerActive: this.powerActive,
+      reason: this.power ? this.power.reason : '',
+      canvas: this.canvas ? { width: this.canvas.width, height: this.canvas.height } : null
+    };
+  }
+}
+
+function boot() {
+  if (window.hdsfdGlass) return;
+  const system = new LiquidGlassSystem();
+  system.init();
+  // Add the Settings control at runtime so the markup stays available even if
+  // this module fails to load: the native select is the last thing that works.
+  const settings = document.getElementById('tab-settings');
+  if (settings) {
+    const host = settings.querySelector('.glass-card');
+    const privacy = Array.from(settings.querySelectorAll('.glass')).find(node => /AI Assistant Privacy/i.test(node.textContent || ''));
+    const row = document.createElement('div');
+    row.className = 'glass p-4 rounded-2xl border border-white/10 space-y-2 lg3-power-settings';
+    row.innerHTML = '<label class="text-xs font-bold text-white/70 uppercase tracking-wider block" for="lg3-power-mode">Low Power Mode</label>' +
+      '<select id="lg3-power-mode" aria-describedby="lg3-power-reason">' +
+      '<option value="auto">Auto (recommended)</option><option value="on">On</option><option value="off">Off</option></select>' +
+      '<p id="lg3-power-reason" class="text-[11px] text-white/50 leading-relaxed"></p>';
+    if (privacy && privacy.parentNode) privacy.parentNode.insertBefore(row, privacy);
+    else if (host) host.appendChild(row);
+    const select = row.querySelector('#lg3-power-mode');
+    select.value = system.power.setting;
+    select.addEventListener('change', () => system.power.setMode(select.value));
+    system.power.updateSettings();
+  }
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();

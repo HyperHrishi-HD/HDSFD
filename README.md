@@ -65,7 +65,7 @@ It is a single-page app with a small Flask API, designed to feel calm and stay f
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | Vanilla HTML, CSS and JavaScript; Tailwind utility classes; Lucide icons; Canvas, SVG and WebGL glass effects |
+| Frontend | Vanilla HTML, CSS and JavaScript; Tailwind utility classes; Lucide icons; Canvas, SVG and Liquid Glass v3 WebGL |
 | App shell | Progressive Web App manifest and a network-first service worker |
 | Backend | Python 3.10+, Flask 3, SQLite |
 | Auth | Google OAuth 2.0 and hashed username/password sessions |
@@ -78,7 +78,7 @@ It is a single-page app with a small Flask API, designed to feel calm and stay f
 
 ## 🔍 How it works
 
-- **One page, many views.** Flask serves `index.html`; `app.js` owns the workspace state, `hdsfd-ui.js` handles shared UI helpers, and `liquid-glass.js` progressively enhances glass surfaces. The tree and glass effects degrade to CSS when WebGL is unavailable.
+- **One page, many views.** Flask serves `index.html`; `app.js` owns the workspace state, `hdsfd-ui.js` handles shared UI helpers, and `liquid-glass.js` renders the shared Liquid Glass v3 material. One WebGL canvas refracts every main panel from its real DOM rectangle; overlays use the matching static CSS material. Low Power Mode falls back to that CSS material automatically on weak or reduced-motion devices, and the tree stays visible through the glass.
 - **Local-first data.** Workspace data is kept in `localStorage` for instant loads and mirrored to SQLite through the Flask API for signed-in accounts. Server queries are scoped to the session owner.
 - **AI stays server-side.** The browser calls `/api/chat`; API keys live only in the server environment. The endpoint applies a persisted sliding-hour rate limit, a prompt cap and a 60 KB workspace-context cap. If no server model can answer, it returns `use_local_fallback` and the browser may load WebLLM.
 - **Imports have one seam.** `school_import_input()` accepts an uploaded file and hands it to an isolated converter. PDF/TXT/DOCX become CSV; CSV and ICS are returned byte-for-byte. The existing parser, deduplication and persistence code is unchanged.
@@ -151,10 +151,11 @@ The `relay/` directory contains a Cloudflare Worker that resolves audio and prox
 ├── index.html              # App shell and styles
 ├── app.js                  # Workspace state, views, music, AI client
 ├── hdsfd-ui.js             # Shared UI helpers
-├── liquid-glass.js         # Progressive WebGL glass enhancement
+├── liquid-glass.js         # Shared WebGL Liquid Glass v3 renderer + Low Power Mode
+├── liquid-glass-shader.js  # Extracted MIT glass vertex/fragment shader
 ├── sw.js / manifest.json   # PWA shell
 ├── backend/                # School Connect parser, importer and PDF framework
-├── vendor/                 # Vendored pypdf, ytmusicapi, KaTeX, glass engine
+├── vendor/                 # Vendored pypdf, ytmusicapi and KaTeX
 ├── relay/                  # Optional Cloudflare Worker music relay
 ├── scripts/                # Local checks and deployment utilities
 ├── tests/                  # Parser, privacy and AI regression tests

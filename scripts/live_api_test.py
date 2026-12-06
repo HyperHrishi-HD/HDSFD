@@ -65,7 +65,7 @@ def main():
     build_data = build.json() if build.headers.get("content-type", "").startswith("application/json") else {}
     live_hashes = build_data.get("files") if isinstance(build_data.get("files"), dict) else {}
     expected = {}
-    for name in ("app.py", "index.html", "app.js", "hdsfd-ui.js", "liquid-glass.js"):
+    for name in ("app.py", "index.html", "app.js", "hdsfd-ui.js", "liquid-glass.js", "liquid-glass-shader.js"):
         with open(os.path.join(ROOT, name), "rb") as handle:
             expected[name] = hashlib.sha256(handle.read()).hexdigest()
     check(
@@ -73,7 +73,7 @@ def main():
         build.status_code == 200 and live_hashes == expected,
         {"status": build.status_code, "live": live_hashes, "expected": expected},
     )
-    for route, name in (("/", "index.html"), ("/app.js", "app.js"), ("/hdsfd-ui.js", "hdsfd-ui.js"), ("/liquid-glass.js", "liquid-glass.js")):
+    for route, name in (("/", "index.html"), ("/app.js", "app.js"), ("/hdsfd-ui.js", "hdsfd-ui.js"), ("/liquid-glass.js", "liquid-glass.js"), ("/liquid-glass-shader.js", "liquid-glass-shader.js")):
         served = requests.get(BASE + route + "?build=" + SUFFIX, timeout=30)
         served_hash = hashlib.sha256(served.content).hexdigest()
         check(

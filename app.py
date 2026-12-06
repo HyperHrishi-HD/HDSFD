@@ -558,7 +558,7 @@ def health_check():
 def build_info():
     """Read-only hashes of the files this webapp is actually serving."""
     files = {}
-    for name in ('app.py', 'index.html', 'app.js', 'hdsfd-ui.js', 'liquid-glass.js'):
+    for name in ('app.py', 'index.html', 'app.js', 'hdsfd-ui.js', 'liquid-glass.js', 'liquid-glass-shader.js'):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
         try:
             with open(path, 'rb') as handle:
@@ -1064,12 +1064,10 @@ def liquid_glass_js():
     resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     return resp
 
-@app.route('/vendor/quick-liquid/<path:filename>')
-def quick_liquid_vendor(filename):
-    if not filename.endswith('.mjs'):
-        return ("Not found", 404)
-    resp = send_from_directory('vendor/quick-liquid', filename, mimetype='text/javascript')
-    resp.headers['Cache-Control'] = 'public, max-age=86400'
+@app.route('/liquid-glass-shader.js')
+def liquid_glass_shader_js():
+    resp = send_from_directory('.', 'liquid-glass-shader.js', mimetype='text/javascript')
+    resp.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     return resp
 
 @app.route('/vendor/katex/<path:filename>')

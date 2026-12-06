@@ -18,8 +18,9 @@ execute them without re-discovery. Do them in the order below unless the owner s
    exposes → deploy again → final live re-test. Local-only checks do not count as done.
 3. Do not loosen, skip or delete a live check to make a change pass. Fix the behaviour or the
    check is wrong.
-4. The glass system (`liquid-glass.js` + `.glass` / `.glass-card` / `.glass-panel`) and the
-   quick-liquid nav lens stay. Extend them; do not substitute another design system.
+4. The Liquid Glass v3 system (`liquid-glass.js` + `liquid-glass-shader.js` + `.lg3-webgl` /
+   `.lg3-css`) is the shared material for every surface, including the nav lens. Extend it;
+   do not reintroduce `backdrop-filter` or substitute another design system.
 5. Keep the public repository free of credentials, personal data, admin-only routes and private
    deployment details. Re-run gitleaks over full history before the final push.
 6. Finish with a clean working tree, HEAD pushed, and the final deploy + full browser suite +

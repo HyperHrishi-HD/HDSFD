@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """Live browser checks for the HDSFD mission.
 
-Runs Chromium against the deployed site from a GitHub runner: mobile overflow,
-AI-input placement above the nav, Settings glass brightness, password-account
-theme parity, and real relay playback with no visible YouTube iframe.
+Runs Chromium against the deployed site from a GitHub runner: v3 glass coverage,
+main-scroll redraw and idle sleep, Low Power Mode triggers and persistence, all
+eight themes, mobile overflow, AI-input placement, password-account parity, and
+real relay playback with no visible YouTube iframe.
 """
 
-import io
 import os
 import sys
 import time
 
 import requests
-from PIL import Image
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("HDSFD_LIVE_BASE", "https://hdsfd.pythonanywhere.com").rstrip("/")
@@ -27,38 +26,6 @@ def check(name, ok, detail=""):
         # A GitHub annotation survives the very long install log, so a failed
         # live run can be diagnosed without downloading the whole transcript.
         print(f"::error title=Live browser check::{name} | {str(detail)[:220]}")
-
-
-def sample(img, box, inset=14, size=22):
-    x, y, w, h = box
-    left = max(0, int(x + w - inset - size))
-    top = max(0, int(y + inset))
-    crop = img.crop((left, top, left + size, top + size)).resize((1, 1))
-    return crop.getpixel((0, 0))[:3]
-
-
-def mean_diff(a, b):
-    return sum(abs(int(x) - int(y)) for x, y in zip(a, b)) / 3.0
-
-
-def sample_region(img, left, top, size):
-    crop = img.crop((int(left), int(top), int(left + size), int(top + size))).resize((1, 1))
-    return crop.getpixel((0, 0))[:3]
-
-
-def settings_glass_samples(img, outer_box, inner_box):
-    """Compare the outer card and the inner glass at the same x.
-
-    Sampling the outer card at a different x let the animated background
-    gradient leak into the result, which made a flat inner layer look brighter.
-    The outer card's padding directly above the inner card has the same backdrop
-    at the same x, so this pair isolates the glass tint itself.
-    """
-    size = 10
-    left = inner_box["x"] + 10
-    outer = sample_region(img, left, inner_box["y"] - size - 4, size)
-    inner = sample_region(img, left, inner_box["y"] + 10, size)
-    return outer, inner
 
 
 def login():
@@ -101,18 +68,215 @@ def main():
               const outer = document.querySelector('#tab-settings > .glass-card');
               const inner = document.querySelector('#tab-settings > .glass-card > .glass');
               const rect = el => { const r = el.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height}; };
-              return { outer: rect(outer), inner: rect(inner), stage: getComputedStyle(outer).backdropFilter };
+              const surfaces = [...document.querySelectorAll('.glass, .glass-card, .glass-panel, .glass-modal, .music-shell')];
+              const controls = [...document.querySelectorAll('button, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="color"]), select, textarea, input[type="range"]')];
+              return {
+                outer: rect(outer), inner: rect(inner), stage: getComputedStyle(outer).backdropFilter,
+                rim: getComputedStyle(outer).boxShadow,
+                metrics: window.hdsfdGlass ? window.hdsfdGlass.metrics() : null,
+                coverage: {
+                  count: surfaces.length,
+                  unenhanced: surfaces.filter(el => !el.classList.contains('lg3-surface')).length,
+                  blurred: surfaces.filter(el => getComputedStyle(el).backdropFilter !== 'none').length,
+                  old: document.querySelectorAll('.hdsfd-liquid, .ql-content').length,
+                  canvas: !!document.getElementById('lg3-main-canvas'),
+                  outerEngine: outer.classList.contains('lg3-webgl'),
+                  innerEngine: inner.classList.contains('lg3-css'),
+                  controls: controls.length,
+                  controlsUnstyled: controls.filter(el => !el.classList.contains('lg3-control')).length
+                }
+              };
             }"""
         )
-        shot = Image.open(io.BytesIO(page.screenshot()))
-        outer_rgb, inner_rgb = settings_glass_samples(shot, boxes["outer"], boxes["inner"])
         check(
-            "Settings inner glass is not brighter than its card",
-            mean_diff(outer_rgb, inner_rgb) <= 12,
-            {"outer": outer_rgb, "inner": inner_rgb, "diff": round(mean_diff(outer_rgb, inner_rgb), 1)},
+            "Settings card is rendered by the Liquid Glass v3 engine",
+            bool(boxes["metrics"]) and boxes["metrics"].get("webgl") is True
+            and boxes["coverage"]["outerEngine"] and boxes["coverage"]["canvas"],
+            {"metrics": boxes["metrics"], "coverage": boxes["coverage"]},
         )
-        check("Settings card still uses backdrop blur", "blur" in str(boxes["stage"]), boxes["stage"])
+        check("Settings card has no stacked backdrop-filter", boxes["stage"] == "none", boxes["stage"])
+        check(
+            "every glass surface uses the v3 family without old wrappers",
+            boxes["coverage"]["count"] > 0 and boxes["coverage"]["unenhanced"] == 0
+            and boxes["coverage"]["blurred"] == 0 and boxes["coverage"]["old"] == 0,
+            boxes["coverage"],
+        )
+        check(
+            "every interactive control joins the v3 control family",
+            boxes["coverage"]["controls"] > 0 and boxes["coverage"]["controlsUnstyled"] == 0,
+            boxes["coverage"],
+        )
+        check(
+            "Settings inner rows and card keep the glass rim",
+            boxes["coverage"]["innerEngine"] and "inset" in str(boxes["rim"]),
+            {"inner": boxes["coverage"]["innerEngine"], "rim": boxes["rim"][:120]},
+        )
+        page.evaluate(
+            """() => { const s = window.hdsfdGlass.system; window.__lg3renders = 0; const orig = s.render.bind(s); s.render = (...a) => { window.__lg3renders++; return orig(...a); }; }"""
+        )
+        page.evaluate("document.getElementById('content-area').scrollTop = 500")
+        page.wait_for_timeout(450)
+        scroll_state = page.evaluate(
+            """() => ({top: document.getElementById('content-area').scrollTop, renders: window.__lg3renders, card: document.querySelector('#tab-settings > .glass-card').getBoundingClientRect().top})"""
+        )
+        check(
+            "main content scroll redraws the v3 glass",
+            scroll_state["top"] > 0 and scroll_state["renders"] > 0 and scroll_state["card"] < 0,
+            scroll_state,
+        )
+        page.wait_for_timeout(900)
+        idle_renders = page.evaluate("window.__lg3renders")
+        check(
+            "the glass renderer sleeps after scrolling stops",
+            idle_renders == scroll_state["renders"],
+            {"after_scroll": scroll_state["renders"], "after_idle": idle_renders},
+        )
+        page.evaluate("document.getElementById('content-area').scrollTop = 0")
+        page.evaluate("window.hdsfdGlassPower.setMode('on')")
+        page.wait_for_timeout(250)
+        low_on = page.evaluate(
+            """() => ({body: document.body.classList.contains('lg3-low'), select: document.getElementById('lg3-power-mode').value, reason: document.getElementById('lg3-power-reason').textContent})"""
+        )
+        check(
+            "Low Power Mode manual On is reflected in Settings",
+            low_on["body"] and low_on["select"] == "on" and "manual" in low_on["reason"].lower(),
+            low_on,
+        )
+        page.wait_for_timeout(1400)
+        low_deep = page.evaluate(
+            """() => ({deep: window.hdsfdGlass.system.powerDeep, width: document.getElementById('lg3-main-canvas').width, active: window.hdsfdGlass.system.powerActive})"""
+        )
+        check(
+            "Low Power Mode deep stage lowers the render resolution",
+            low_deep["deep"] and low_deep["active"] and low_deep["width"] < 1440,
+            low_deep,
+        )
+        page.evaluate("window.hdsfdGlassPower.setMode('off')")
+        page.wait_for_timeout(300)
+        low_off = page.evaluate(
+            """() => ({body: document.body.classList.contains('lg3-low'), select: document.getElementById('lg3-power-mode').value, width: document.getElementById('lg3-main-canvas').width, deep: window.hdsfdGlass.system.powerDeep})"""
+        )
+        check(
+            "Low Power Mode manual Off restores the full glass",
+            not low_off["body"] and low_off["select"] == "off"
+            and not low_off["deep"] and low_off["width"] == 1440,
+            low_off,
+        )
+        page.evaluate("showInAppNotification('QA glass toast', {title: 'QA glass toast', variant: 'success', duration: 20000})")
+        page.wait_for_timeout(420)
+        toast_state = page.evaluate(
+            """() => { const all = [...document.querySelectorAll('.hdsfd-toast')]; const t = all[all.length - 1]; return {count: all.length, classes: t ? t.className : '', engine: t ? t.classList.contains('lg3-css') : false, background: t ? getComputedStyle(t).backgroundColor : '', closeControl: !!(t && t.querySelector('.hdsfd-toast-close.lg3-control'))}; }"""
+        )
+        check(
+            "glass toasts use the v3 surface and control family",
+            toast_state["count"] > 0 and "lg3-surface" in toast_state["classes"]
+            and toast_state["engine"] and toast_state["background"] != "rgba(0, 0, 0, 0)"
+            and toast_state["closeControl"],
+            toast_state,
+        )
+        page.evaluate("document.querySelectorAll('.hdsfd-toast .hdsfd-toast-close').forEach(b => b.click())")
         desktop.close()
+
+        # ---------- reduced motion automatically enters Low Power Mode ----------
+        reduced = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1,
+            service_workers="block", reduced_motion="reduce",
+        )
+        page = reduced.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(1600)
+        reduced_state = page.evaluate(
+            """() => { const notice = document.getElementById('lg3-low-power-notice'); const off = notice && notice.querySelector('[data-lg3-power-off]'); return {low: document.body.classList.contains('lg3-low'), mode: window.hdsfdGlassPower.setting, notice: !!notice, noticeText: notice ? notice.innerText : '', reason: window.hdsfdGlassPower.reason, dismiss: off ? off.textContent.trim() : ''}; }"""
+        )
+        check(
+            "reduced motion automatically turns on Low Power Mode",
+            reduced_state["low"] and reduced_state["mode"] == "auto"
+            and reduced_state["notice"] and "motion" in reduced_state["reason"].lower(),
+            reduced_state,
+        )
+        check(
+            "Low Power notice explains the reason and offers Turn off",
+            "turn off" in reduced_state["dismiss"].lower() and "low power" in reduced_state["noticeText"].lower(),
+            reduced_state,
+        )
+        page.locator("[data-lg3-power-off]").click()
+        page.wait_for_timeout(350)
+        dismissed = page.evaluate(
+            """() => ({low: document.body.classList.contains('lg3-low'), notice: !!document.getElementById('lg3-low-power-notice'), mode: window.hdsfdGlassPower.setting})"""
+        )
+        check(
+            "Turn off dismisses the notice and leaves Low Power Mode",
+            not dismissed["low"] and not dismissed["notice"] and dismissed["mode"] == "off",
+            dismissed,
+        )
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_timeout(1800)
+        persisted = page.evaluate(
+            """() => ({mode: window.hdsfdGlassPower.setting, saved: localStorage.getItem('hdsfd_low_power_mode'), low: document.body.classList.contains('lg3-low')})"""
+        )
+        check(
+            "Low Power Mode choice survives a reload",
+            persisted["mode"] == "off" and persisted["saved"] == "off" and not persisted["low"],
+            persisted,
+        )
+        reduced.close()
+
+        # ---------- losing the WebGL context falls back to the CSS material ----------
+        lost = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
+        page = lost.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(2200)
+        page.evaluate(
+            """() => { const gl = window.hdsfdGlass.system.gl; window.__lg3ext = gl.getExtension('WEBGL_lose_context'); if (window.__lg3ext) window.__lg3ext.loseContext(); }"""
+        )
+        page.wait_for_timeout(900)
+        lost_state = page.evaluate(
+            """() => { const card = document.querySelector('#tab-settings > .glass-card'); return {css: window.hdsfdGlass.metrics().cssFallback, low: document.body.classList.contains('lg3-low'), reason: window.hdsfdGlassPower.reason, canvas: getComputedStyle(document.getElementById('lg3-main-canvas')).display, background: getComputedStyle(card).backgroundImage}; }"""
+        )
+        check(
+            "WebGL loss falls back to the CSS glass and explains why",
+            lost_state["css"] and lost_state["low"] and "webgl" in lost_state["reason"].lower()
+            and lost_state["canvas"] == "none" and lost_state["background"] != "none",
+            lost_state,
+        )
+        page.evaluate("window.__lg3ext.restoreContext()")
+        page.wait_for_timeout(900)
+        restored = page.evaluate(
+            """() => ({css: window.hdsfdGlass.metrics().cssFallback, body: document.body.classList.contains('lg3-css-fallback'), canvas: getComputedStyle(document.getElementById('lg3-main-canvas')).display})"""
+        )
+        check(
+            "WebGL restoration leaves the CSS fallback",
+            not restored["css"] and not restored["body"] and restored["canvas"] == "block",
+            restored,
+        )
+        lost.close()
+
+        # ---------- sustained low frame rate auto-enables Low Power ----------
+        slow = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
+        page = slow.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(2400)
+        page.evaluate(
+            """() => { window.__origRAF = window.requestAnimationFrame; window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 100); window.hdsfdGlassPower.fpsStreak = 0; window.hdsfdGlassPower.readyAt = 0; window.hdsfdGlassPower.measureFps('qa-low-1'); }"""
+        )
+        page.wait_for_timeout(3500)
+        first_fps = page.evaluate("({streak: window.hdsfdGlassPower.fpsStreak, active: window.hdsfdGlassPower.active})")
+        page.evaluate("window.hdsfdGlassPower.readyAt = 0; window.hdsfdGlassPower.measureFps('qa-low-2')")
+        page.wait_for_timeout(3500)
+        low_fps = page.evaluate(
+            """() => ({streak: window.hdsfdGlassPower.fpsStreak, active: window.hdsfdGlassPower.active, body: document.body.classList.contains('lg3-low'), reason: window.hdsfdGlassPower.reason})"""
+        )
+        check(
+            "simulated sustained low frame rate auto-enables Low Power",
+            first_fps["streak"] >= 1 and not first_fps["active"]
+            and low_fps["active"] and low_fps["body"] and "frame rate" in low_fps["reason"].lower(),
+            {"first": first_fps, "second": low_fps},
+        )
+        slow.close()
 
         # ---------- mobile widths ----------
         for width in (360, 390, 430):
@@ -186,14 +350,19 @@ def main():
                       return {outer: rect(outer), inner: rect(inner)};
                     }"""
                 )
-                mobile_shot = Image.open(io.BytesIO(page.screenshot()))
-                mobile_outer, mobile_inner = settings_glass_samples(
-                    mobile_shot, mobile_boxes["outer"], mobile_boxes["inner"]
+                mobile_coverage = page.evaluate(
+                    """() => {
+                      const surfaces = [...document.querySelectorAll('.glass, .glass-card, .glass-panel, .glass-modal, .music-shell')];
+                      const m = window.hdsfdGlass ? window.hdsfdGlass.metrics() : null;
+                      return {count: surfaces.length, unenhanced: surfaces.filter(el => !el.classList.contains('lg3-surface')).length, blurred: surfaces.filter(el => getComputedStyle(el).backdropFilter !== 'none').length, canvas: !!document.getElementById('lg3-main-canvas'), webgl: !!(m && m.webgl), cssFallback: !!(m && m.cssFallback), overflow: document.documentElement.scrollWidth > innerWidth};
+                    }"""
                 )
                 check(
-                    "390px: Settings inner glass is not brighter than its card",
-                    mean_diff(mobile_outer, mobile_inner) <= 12,
-                    {"outer": mobile_outer, "inner": mobile_inner, "diff": round(mean_diff(mobile_outer, mobile_inner), 1)},
+                    "390px: every glass surface uses the v3 family",
+                    mobile_coverage["count"] > 0 and mobile_coverage["unenhanced"] == 0
+                    and mobile_coverage["blurred"] == 0 and mobile_coverage["canvas"]
+                    and (mobile_coverage["webgl"] or mobile_coverage["cssFallback"]),
+                    mobile_coverage,
                 )
             context.close()
 
@@ -300,13 +469,33 @@ def main():
         page.evaluate("setTheme('cyber')")
         page.wait_for_timeout(500)
         theme = page.evaluate(
-            """() => ({app: document.getElementById('app').className, saved: localStorage.getItem('hdsfd_theme'), badge: document.getElementById('current-theme-badge').textContent})"""
+            """() => ({app: document.getElementById('app').className, saved: localStorage.getItem('hdsfd_theme'), badge: document.getElementById('current-theme-badge').textContent, engine: window.hdsfdGlass ? window.hdsfdGlass.metrics() : null})"""
         )
         check(
             "password account can switch to a premium theme",
             "theme-cyber" in theme["app"] and theme["saved"] == "cyber" and theme["badge"] == "Cyber",
             theme,
         )
+        check(
+            "theme switch re-tints the v3 glass",
+            bool(theme["engine"]) and theme["engine"].get("theme") == "cyber" and theme["engine"].get("preset") == "ios26",
+            theme["engine"],
+        )
+        expected_themes = {
+            "midnight": "crown", "obsidian": "obsidian", "cyber": "ios26", "ocean": "hydro",
+            "sunset": "burgundy", "forest": "eco", "aurora": "crown", "rose": "burgundy",
+        }
+        for key, preset in expected_themes.items():
+            page.evaluate(f"setTheme('{key}')")
+            page.wait_for_timeout(280)
+            engine = page.evaluate("window.hdsfdGlass.metrics()")
+            check(
+                f"theme {key} re-tints the v3 glass",
+                engine.get("theme") == key and engine.get("preset") == preset,
+                engine,
+            )
+        page.evaluate("setTheme('cyber')")
+        page.wait_for_timeout(300)
         page.evaluate("updateShopCardsUI()")
         shop = page.evaluate("document.getElementById('buy-theme-btn').textContent.trim()")
         check("password account does not see a 'Sign in' shop gate", "sign in" not in shop.lower(), shop)

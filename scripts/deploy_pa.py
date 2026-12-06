@@ -25,6 +25,7 @@ RUNTIME_FILES = (
     "app.js",
     "hdsfd-ui.js",
     "liquid-glass.js",
+    "liquid-glass-shader.js",
     "sw.js",
     "manifest.json",
     "privacy.html",
@@ -38,8 +39,6 @@ RUNTIME_FILES = (
     "backend/school_connect.py",
     "backend/school_import_framework.py",
     "vendor/pypdf.zip",
-    "vendor/quick-liquid/index.mjs",
-    "vendor/quick-liquid/chunk-4TLGP4GF.mjs",
 )
 
 # Directories shipped whole: the vendored YT Music client is pure Python, so it

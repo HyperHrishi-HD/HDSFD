@@ -9946,7 +9946,7 @@ function showInAppNotification(message, options) {
   if (!list) return;
 
   const item = document.createElement('div');
-  item.className = 'hdsfd-toast';
+  item.className = 'hdsfd-toast glass-card';
   item.dataset.variant = variant;
   item.setAttribute('role', variant === 'error' ? 'alert' : 'status');
   item.style.setProperty('--toast-duration', duration + 'ms');
@@ -9995,33 +9995,6 @@ function refreshIcons() {
   if (typeof lucide !== 'undefined' && lucide.createIcons) {
     lucide.createIcons();
   }
-}
-
-// ===== SCROLL PAINT GUARD =====
-// Glass uses backdrop-filter plus an animated refraction field. During fast
-// scrolling the compositor can fall behind and paint a blank frame, so the
-// expensive effects pause for the duration of the scroll and come back once
-// it settles. Keeps scrolling smooth without changing the resting look.
-let scrollPaintGuardTimer = null;
-
-function markScrollActivity() {
-  const body = document.body;
-  if (!body.classList.contains('is-scrolling')) body.classList.add('is-scrolling');
-  clearTimeout(scrollPaintGuardTimer);
-  scrollPaintGuardTimer = setTimeout(() => {
-    body.classList.remove('is-scrolling');
-  }, 130);
-}
-
-function initScrollPaintGuard() {
-  const scrollers = [
-    document.getElementById('content-area'),
-    document.getElementById('gemini-agent-chat-stream'),
-    document.getElementById('notes-canvas-arena'),
-    document.getElementById('gtasks-live-list')
-  ].filter(Boolean);
-  scrollers.forEach(el => el.addEventListener('scroll', markScrollActivity, { passive: true }));
-  window.addEventListener('scroll', markScrollActivity, { passive: true });
 }
 
 // Google First-Time 200 Coin Bonus & Auto-Sync
@@ -10090,7 +10063,6 @@ document.addEventListener('DOMContentLoaded', () => {
   musicRestoreState();
   musicRefreshEntitlement();
   updateAIContextBadge(buildAIWorkspaceContext());
-  initScrollPaintGuard();
 
   // Passive income & decay checker interval (every 10 minutes)
   setInterval(() => {
