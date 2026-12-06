@@ -15,9 +15,9 @@
 
 import { VERT_SRC, FRAG_SRC } from './liquid-glass-shader.js';
 
-const VERSION = '3.0.8';
+const VERSION = '3.1.1';
 const SURFACE_SELECTOR = '.glass, .glass-card, .glass-panel, .glass-modal, .music-shell';
-const CONTROL_SELECTOR = 'button, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="color"]), select, textarea, input[type="range"]';
+const CONTROL_SELECTOR = 'button, input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="color"]), select, textarea, input[type="range"], input[type="checkbox"], input[type="radio"]';
 const POWER_KEY = 'hdsfd_low_power_mode';
 const POWER_REASON_KEY = 'hdsfd_low_power_reason';
 const NOTICE_KEY = 'hdsfd_low_power_notice';
@@ -211,11 +211,15 @@ class PowerMode {
           // would actually be felt.
           if (now < this.readyAt || now > this.scrollingUntil) return;
           for (const entry of list.getEntries()) {
-            if (entry.duration < 50) continue;
-            this.longTasks.push(now);
+            if (entry.duration < 60) continue;
+            this.longTasks.push({ at: now, duration: entry.duration });
           }
-          this.longTasks = this.longTasks.filter(t => now - t < 9000);
-          if (this.longTasks.length >= 5) {
+          this.longTasks = this.longTasks.filter(t => now - t.at < 9000);
+          // A handful of 50ms frames is normal on a cold scroll. Require both
+          // repetition and real blocking time before spending the user's GPU on
+          // a mode they did not ask for.
+          const blocked = this.longTasks.reduce((total, t) => total + t.duration, 0);
+          if (this.longTasks.length >= 6 && blocked >= 450) {
             this.autoTrigger('Repeated long tasks while scrolling the glass.');
           }
         });
@@ -242,15 +246,15 @@ class PowerMode {
 
     this.engine.canvas.addEventListener('webglcontextlost', event => {
       event.preventDefault();
-      this.fallback('The browser lost the WebGL context.');
       this.autoTrigger('WebGL was lost while the glass was active.');
+      this.fallback('The browser lost the WebGL context.');
     });
   }
 
   inspectDevice() {
     if (!glReady.value) {
-      this.fallback('WebGL is unavailable in this browser.');
       this.autoTrigger('WebGL is unavailable in this browser.');
+      this.fallback('WebGL is unavailable in this browser.');
       return;
     }
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -353,6 +357,10 @@ class PowerMode {
       this.reasonAt = nowStamp();
       this.persistReason();
     }
+    // A manually-off user still deserves one explanation when WebGL makes the
+    // live material impossible. This notices the fallback without enabling Low
+    // Power Mode or pretending the user's Off choice was overridden.
+    if (!this.active) this.showNotice(reason, true);
     this.updateSettings();
   }
 
@@ -362,6 +370,10 @@ class PowerMode {
     try { localStorage.setItem(POWER_KEY, next); } catch (e) { /* private mode */ }
     if (next === 'on') {
       this.active = true;
+      // A manual On is the user's choice, not an auto trigger. Later jank must
+      // not rewrite its reason or pretend the session auto-enabled itself.
+      this.autoTriggered = false;
+      try { sessionStorage.removeItem('hdsfd_lg3_auto'); } catch (e) { /* private mode */ }
       this.reason = 'Turned on manually in Settings.';
       this.reasonAt = nowStamp();
       this.persistReason();
@@ -404,20 +416,23 @@ class PowerMode {
     } catch (e) { /* private mode */ }
   }
 
-  showNotice(reason) {
+  showNotice(reason, fallbackOnly) {
     try {
       if (sessionStorage.getItem(NOTICE_KEY) === '1') return;
     } catch (e) { /* private mode */ }
     if (this.notice) return;
+    const fallback = !!fallbackOnly && !this.active;
     const notice = document.createElement('div');
     notice.id = 'lg3-low-power-notice';
     notice.className = 'lg3-surface lg3-css lg3-power-notice';
     notice.setAttribute('role', 'status');
-    notice.innerHTML = '<div class="lg3-power-notice-copy"><b>Low power mode is on</b><span></span></div>' +
+    notice.innerHTML = '<div class="lg3-power-notice-copy"><b>' + (fallback ? 'Liquid glass fallback' : 'Low power mode is on') + '</b><span></span></div>' +
       '<button type="button" data-lg3-power-off>Turn off</button>' +
       '<button type="button" class="lg3-power-notice-close" aria-label="Dismiss" data-lg3-power-dismiss>×</button>';
     notice.querySelector('span').textContent = reason || 'Turned on automatically to keep things smooth.';
-    notice.querySelector('[data-lg3-power-off]').addEventListener('click', () => this.setMode('off'));
+    const offButton = notice.querySelector('[data-lg3-power-off]');
+    if (fallback) offButton.remove();
+    else offButton.addEventListener('click', () => this.setMode('off'));
     notice.querySelector('[data-lg3-power-dismiss]').addEventListener('click', () => this.hideNotice());
     document.body.appendChild(notice);
     this.notice = notice;
@@ -496,6 +511,7 @@ class LiquidGlassSystem {
     this.applyTheme();
     this.power = new PowerMode(this);
     this.scan(document);
+    this.initControlPhysics();
     this.observe();
     this.resize();
     this.captureTree();
@@ -625,9 +641,14 @@ class LiquidGlassSystem {
     root.setProperty('--lg3-tint', theme.tint);
     root.setProperty('--lg3-tint-rgb', rgbCsv(theme.tint));
     root.setProperty('--lg3-surface-rgb', theme.surface);
-    root.setProperty('--lg3-preset', this.preset.id);
+    root.setProperty('--lg3-frost', this.preset.frost.toFixed(3));
+    root.setProperty('--lg3-accent-alpha', clamp(0.10 + this.preset.specular * 0.24 + this.preset.fresnel * 0.12, 0.10, 0.32).toFixed(3));
+    root.setProperty('--lg3-rim-alpha', clamp(0.15 + this.preset.fresnel * 0.26, 0.15, 0.32).toFixed(3));
+    root.setProperty('--lg3-sheen-alpha', clamp(0.05 + this.preset.dispersion * 0.12, 0.05, 0.18).toFixed(3));
+    root.setProperty('--lg3-base-alpha', clamp(0.46 + theme.veil, 0.55, 0.70).toFixed(3));
     root.setProperty('--lg3-veil', String(theme.veil));
     document.body.dataset.lg3Theme = key;
+    document.body.dataset.lg3Preset = this.preset.id;
     this.bgDirty = true;
     this.renderDirty = true;
     this.schedule('theme');
@@ -642,7 +663,24 @@ class LiquidGlassSystem {
         else this.schedule('class');
       }).observe(app, { attributes: true, attributeFilter: ['class'] });
     }
-    new MutationObserver(() => this.queueScan()).observe(document.body, { childList: true, subtree: true });
+    const touchesEngine = node => {
+      if (!node || node.nodeType !== 1) return false;
+      return node.matches(SURFACE_SELECTOR) || node.matches(CONTROL_SELECTOR) ||
+        !!node.querySelector(SURFACE_SELECTOR) || !!node.querySelector(CONTROL_SELECTOR);
+    };
+    new MutationObserver(records => {
+      // The page updates clocks, petals and timers continuously. Only a subtree
+      // that adds or removes glass or a control needs a full scan; the old
+      // scan-on-every-mutation kept the renderer awake after scrolling stopped.
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (touchesEngine(node)) { this.queueScan(); return; }
+        }
+        for (const node of record.removedNodes) {
+          if (touchesEngine(node)) { this.queueScan(); return; }
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
     document.querySelectorAll('.tab-content').forEach(tab => {
       new MutationObserver(() => {
         this.layoutDirty = true;
@@ -652,6 +690,11 @@ class LiquidGlassSystem {
     const tree = document.getElementById('tree-svg-wrapper');
     if (tree) {
       new MutationObserver(() => this.queueTree()).observe(tree, { childList: true, subtree: true });
+      // Responsive layouts settle after the resize event; watch the wrapper
+      // itself so the refraction uses its final rectangle, not a transient one.
+      if (window.ResizeObserver) {
+        try { new ResizeObserver(() => this.queueTree()).observe(tree); } catch (e) { /* older engines */ }
+      }
     }
   }
 
@@ -687,13 +730,17 @@ class LiquidGlassSystem {
     if (!svg) return;
     const rect = wrapper.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    const serial = svg.outerHTML.length + ':' + Math.round(rect.width) + 'x' + Math.round(rect.height);
+    const serial = svg.outerHTML.length + ':' + Math.round(rect.width) + 'x' + Math.round(rect.height) +
+      '@' + Math.round(rect.left) + ',' + Math.round(rect.top);
     if (serial === this.lastTreeSerial && this.treeImage) return;
     this.lastTreeSerial = serial;
     const clone = svg.cloneNode(true);
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clone.setAttribute('width', String(Math.max(1, Math.round(rect.width))));
     clone.setAttribute('height', String(Math.max(1, Math.round(rect.height))));
+    // The live SVG gets its glow from a Tailwind drop-shadow class. Serialized
+    // SVG cannot see page CSS, so bake the computed filter into the clone.
+    try { clone.style.filter = getComputedStyle(svg).filter || 'none'; } catch (e) { /* no filter */ }
     clone.querySelectorAll('[class]').forEach(node => node.removeAttribute('class'));
     let markup = '';
     try { markup = new XMLSerializer().serializeToString(clone); } catch (e) { return; }
@@ -730,6 +777,157 @@ class LiquidGlassSystem {
     }
   }
 
+  // Buttons, switches, sliders and the dock share one pointer-driven lens. It
+  // is deliberately a single fixed overlay: it follows the finger with spring
+  // damping, stretches along the pointer velocity, and never changes the
+  // control's own event handling or click target.
+  initControlPhysics() {
+    if (this.controlPhysicsBound) return;
+    this.controlPhysicsBound = true;
+    const lens = document.createElement('div');
+    lens.id = 'lg3-control-lens';
+    lens.className = 'lg3-control-lens';
+    lens.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(lens);
+    this.controlLens = lens;
+    this.controlPress = null;
+    this.controlSpring = null;
+    this.controlRaf = 0;
+    this.controlRange = null;
+    this.controlRangeLastX = 0;
+
+    document.addEventListener('pointerdown', event => {
+      if (this.powerActive || this.cssFallback) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      const control = event.target && event.target.closest ? event.target.closest(CONTROL_SELECTOR) : null;
+      if (!control || control.disabled || control.dataset.lg3Physics === 'off') return;
+      if (control.matches('input[type="range"]')) {
+        this.startRangePhysics(control, event);
+        return;
+      }
+      this.startControlPhysics(control, event);
+    }, { passive: true, capture: true });
+
+    document.addEventListener('pointermove', event => {
+      this.moveRangePhysics(event);
+      if (!this.controlSpring || this.controlSpring.released) return;
+      this.controlSpring.targetX = event.clientX;
+      this.controlSpring.targetY = event.clientY;
+    }, { passive: true, capture: true });
+
+    const release = () => {
+      this.endRangePhysics();
+      this.endControlPhysics();
+    };
+    document.addEventListener('pointerup', release, { passive: true, capture: true });
+    document.addEventListener('pointercancel', release, { passive: true, capture: true });
+    window.addEventListener('blur', release, { passive: true });
+  }
+
+  startControlPhysics(control, event) {
+    const rect = control.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return;
+    this.endControlPhysics();
+    const size = clamp(Math.min(rect.width, rect.height) * 0.72, 18, 56);
+    const x = Number.isFinite(event.clientX) ? event.clientX : rect.left + rect.width / 2;
+    const y = Number.isFinite(event.clientY) ? event.clientY : rect.top + rect.height / 2;
+    this.controlPress = { control, releasedAt: 0 };
+    this.controlLens.style.width = size + 'px';
+    this.controlLens.style.height = size + 'px';
+    this.controlLens.style.opacity = '1';
+    control.classList.add('lg3-control-press');
+    this.controlSpring = {
+      x, y, vx: 0, vy: 0, targetX: x, targetY: y,
+      scale: 1, targetScale: 1, released: false, releasedAt: 0
+    };
+    cancelAnimationFrame(this.controlRaf);
+    this.runControlSpring();
+  }
+
+  runControlSpring() {
+    const lens = this.controlLens;
+    const spring = this.controlSpring;
+    if (!lens || !spring) return;
+    const step = () => {
+      const s = this.controlSpring;
+      if (!s) return;
+      const stiffness = s.released ? 0.19 : 0.34;
+      const damping = s.released ? 0.74 : 0.56;
+      s.vx = (s.vx + (s.targetX - s.x) * stiffness) * damping;
+      s.vy = (s.vy + (s.targetY - s.y) * stiffness) * damping;
+      s.x += s.vx;
+      s.y += s.vy;
+      s.scale = lerp(s.scale, s.targetScale, 0.24);
+      const speed = Math.hypot(s.vx, s.vy);
+      const stretch = s.released ? 1 : clamp(1 + speed / 150, 1, 1.36);
+      const angle = Math.atan2(s.vy, s.vx) * 180 / Math.PI;
+      lens.style.transform = 'translate3d(' + s.x.toFixed(2) + 'px,' + s.y.toFixed(2) + 'px,0) ' +
+        'translate(-50%,-50%) rotate(' + angle.toFixed(2) + 'deg) scale(' +
+        (s.scale * stretch).toFixed(3) + ',' + (s.scale / Math.sqrt(stretch)).toFixed(3) + ')';
+      if (s.released) {
+        const fade = clamp((performance.now() - s.releasedAt) / 280, 0, 1);
+        lens.style.opacity = String(1 - fade);
+        if (fade >= 1) {
+          lens.style.opacity = '0';
+          this.controlSpring = null;
+          return;
+        }
+      }
+      this.controlRaf = requestAnimationFrame(step);
+    };
+    this.controlRaf = requestAnimationFrame(step);
+  }
+
+  endControlPhysics() {
+    cancelAnimationFrame(this.controlRaf);
+    if (this.controlPress) {
+      const control = this.controlPress.control;
+      control.classList.remove('lg3-control-press');
+      this.controlPress = null;
+      if (this.controlSpring && !this.controlSpring.released) {
+        const rect = control.getBoundingClientRect();
+        this.controlSpring.targetX = rect.left + rect.width / 2;
+        this.controlSpring.targetY = rect.top + rect.height / 2;
+        this.controlSpring.targetScale = 0.18;
+        this.controlSpring.released = true;
+        this.controlSpring.releasedAt = performance.now();
+        this.runControlSpring();
+      }
+    }
+  }
+
+  startRangePhysics(range, event) {
+    this.controlRange = range;
+    this.controlRangeLastX = event.clientX;
+    range.classList.add('lg3-knob-dragging');
+    range.style.setProperty('--lg3-knob-x', '1.22');
+    range.style.setProperty('--lg3-knob-y', '0.90');
+    range.style.setProperty('--lg3-knob-angle', '0deg');
+  }
+
+  moveRangePhysics(event) {
+    const range = this.controlRange;
+    if (!range) return;
+    const rect = range.getBoundingClientRect();
+    if (rect.width < 2) return;
+    const ratio = clamp((event.clientX - rect.left) / rect.width, 0, 1);
+    const dx = event.clientX - this.controlRangeLastX;
+    this.controlRangeLastX = event.clientX;
+    range.style.setProperty('--lg3-knob-angle', ((ratio - 0.5) * 14).toFixed(2) + 'deg');
+    range.style.setProperty('--lg3-knob-x', clamp(1.18 + Math.abs(dx) * 0.012, 1.10, 1.32).toFixed(3));
+    range.style.setProperty('--lg3-knob-y', clamp(0.94 - Math.abs(dx) * 0.005, 0.86, 0.96).toFixed(3));
+  }
+
+  endRangePhysics() {
+    const range = this.controlRange;
+    if (!range) return;
+    this.controlRange = null;
+    range.classList.remove('lg3-knob-dragging');
+    range.style.setProperty('--lg3-knob-x', '1');
+    range.style.setProperty('--lg3-knob-y', '1');
+    range.style.setProperty('--lg3-knob-angle', '0deg');
+  }
+
   isFixedLayer(el) {
     let node = el;
     while (node && node !== document.body && node !== document.documentElement) {
@@ -764,7 +962,7 @@ class LiquidGlassSystem {
       el, webgl: false, pending: false, rect: { left: 0, top: 0, width: 0, height: 0 },
       radius: 16, type: 0, visible: false, hover: 0, targetHover: 0,
       press: 0, targetPress: 0, pointer: { x: 0.5, y: 0.5 },
-      tilt: { x: 0, y: 0 }, ripple: { x: 0.5, y: 0.5, radius: 0, alpha: 0 },
+      tilt: { x: 0, y: 0 }, ripple: { x: 0.5, y: 0.5, radius: 0, alpha: 0, until: 0 },
       cleanup: null
     };
     el.classList.add('lg3-surface');
@@ -842,6 +1040,9 @@ class LiquidGlassSystem {
         surface.ripple.y = clamp((event.clientY - r.top) / r.height, 0, 1);
         surface.ripple.radius = 0;
         surface.ripple.alpha = 1;
+        // Ripples are timed in wall-clock milliseconds, not render frames. A
+        // slow software GPU then cannot keep the lens awake for seconds.
+        surface.ripple.until = performance.now() + 700;
       }
       surface.targetPress = 1;
       this.schedule('down');
@@ -898,6 +1099,15 @@ class LiquidGlassSystem {
     this.layoutDirty = true;
     this.bgDirty = true;
     this.renderDirty = true;
+    // A rotation or viewport resize moves the tree; recapture its wrapper so
+    // the refraction does not keep drawing the old landscape geometry. The
+    // delay lets responsive breakpoints and their transitions settle first.
+    clearTimeout(this.treeResizeTimer);
+    clearTimeout(this.treeResizeTimer2);
+    this.treeResizeTimer = setTimeout(() => this.captureTree(), 400);
+    // Responsive transitions (the wrapper uses duration-700) can still be
+    // settling at 400ms; take a final capture once they are done.
+    this.treeResizeTimer2 = setTimeout(() => this.captureTree(), 1100);
     this.schedule('resize');
   }
 
@@ -912,19 +1122,40 @@ class LiquidGlassSystem {
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, w, h);
 
-    const accent = hexToRgb(theme.accent);
-    const orbs = [
-      { x: w * 0.16, y: h * 0.24, r: Math.max(w, h) * 0.42, a: 0.16 },
-      { x: w * 0.84, y: h * 0.72, r: Math.max(w, h) * 0.38, a: 0.12 },
-      { x: w * 0.55, y: h * 0.50, r: Math.max(w, h) * 0.28, a: 0.07 }
-    ];
+        // Sample the actual theme scenery instead of inventing accent circles, so
+    // the lens refracts the same orbs the page is showing. Fall back to the
+    // theme accent only when the scenery is not mounted.
+    const orbs = [];
+    document.querySelectorAll('.orb').forEach(node => {
+      const r = node.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return;
+      const style = getComputedStyle(node);
+      const match = String(style.backgroundImage || '').match(/rgba?\(([^)]+)\)/);
+      if (!match) return;
+      const parts = match[1].split(',').map(Number);
+      if (parts.length < 3 || parts.some(n => !Number.isFinite(n))) return;
+      const alpha = (parts.length > 3 ? parts[3] : 1) * (parseFloat(style.opacity) || 1);
+      orbs.push({
+        x: r.left + r.width / 2, y: r.top + r.height / 2,
+        r: Math.max(r.width, r.height) / 2,
+        rgb: parts.slice(0, 3), a: clamp(alpha, 0.02, 0.5)
+      });
+    });
+    if (!orbs.length) {
+      const accent = hexToRgb(theme.accent).map(c => Math.round(c * 255));
+      orbs.push(
+        { x: w * 0.16, y: h * 0.24, r: Math.max(w, h) * 0.42, rgb: accent, a: 0.16 },
+        { x: w * 0.84, y: h * 0.72, r: Math.max(w, h) * 0.38, rgb: accent, a: 0.12 },
+        { x: w * 0.55, y: h * 0.50, r: Math.max(w, h) * 0.28, rgb: accent, a: 0.07 }
+      );
+    }
     for (const orb of orbs) {
       const radial = ctx.createRadialGradient(orb.x, orb.y, 0, orb.x, orb.y, orb.r);
-      radial.addColorStop(0, 'rgba(' + accent.map(c => Math.round(c * 255)).join(',') + ',' + orb.a + ')');
-      radial.addColorStop(1, 'rgba(' + accent.map(c => Math.round(c * 255)).join(',') + ',0)');
+      const color = orb.rgb.map(c => Math.round(c)).join(',');
+      radial.addColorStop(0, 'rgba(' + color + ',' + orb.a + ')');
+      radial.addColorStop(1, 'rgba(' + color + ',0)');
       ctx.fillStyle = radial;
-      ctx.beginPath();
-      ctx.arc(orb.x, orb.y, orb.r, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(orb.x, orb.y, orb.r, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -947,6 +1178,11 @@ class LiquidGlassSystem {
 
   applyPower() {
     if (this.power && this.power.cssFallback) this.cssFallback = true;
+    if (this.powerActive) {
+      this.endControlPhysics();
+      this.endRangePhysics();
+      if (this.controlLens) this.controlLens.style.opacity = '0';
+    }
     clearTimeout(this.powerDeepTimer);
     if (this.powerActive) {
       // Step 1 freezes refraction/specular at full resolution. Step 2 is deep
@@ -1024,6 +1260,7 @@ class LiquidGlassSystem {
         surface.tilt.x = 0;
         surface.tilt.y = 0;
         surface.ripple.alpha = 0;
+        surface.ripple.until = 0;
       }
     }
     if (this.layoutDirty) this.layout();
@@ -1093,11 +1330,17 @@ class LiquidGlassSystem {
           Math.abs(surface.press - targetPress) > 0.01 ||
           Math.abs(surface.tilt.x - tiltX) > 0.005 ||
           Math.abs(surface.tilt.y - tiltY) > 0.005) active = true;
-      if (surface.ripple.alpha > 0.002) {
-        surface.ripple.radius += 0.04;
-        surface.ripple.alpha *= 0.90;
-        active = true;
-        hasRipple = true;
+      if (surface.ripple.until) {
+        const life = (surface.ripple.until - performance.now()) / 700;
+        if (life > 0) {
+          surface.ripple.alpha = Math.min(1, life);
+          surface.ripple.radius = 0.04 + (1 - life) * 0.32;
+          active = true;
+          hasRipple = true;
+        } else {
+          surface.ripple.alpha = 0;
+          surface.ripple.until = 0;
+        }
       }
 
       const minDim = Math.max(1, Math.min(r.width, r.height));

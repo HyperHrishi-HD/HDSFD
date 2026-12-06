@@ -106,11 +106,66 @@ def main():
             boxes["coverage"]["controls"] > 0 and boxes["coverage"]["controlsUnstyled"] == 0,
             boxes["coverage"],
         )
+        page.evaluate(
+            """() => {
+              const el = document.getElementById('lg3-power-mode');
+              const r = el.getBoundingClientRect();
+              el.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0, pointerType: 'mouse', clientX: r.left + r.width / 2, clientY: r.top + r.height / 2}));
+              document.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, button: 0, pointerType: 'mouse', clientX: r.left + r.width / 2 + 12, clientY: r.top + r.height / 2}));
+            }"""
+        )
+        page.wait_for_timeout(180)
+        control_press = page.evaluate(
+            """() => { const l = document.getElementById('lg3-control-lens'); const c = document.getElementById('lg3-power-mode'); return {lens: !!l, opacity: l ? getComputedStyle(l).opacity : null, transform: l ? getComputedStyle(l).transform : null, pressed: c.classList.contains('lg3-control-press')}; }"""
+        )
+        page.evaluate("document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, button: 0, pointerType: 'mouse'}))")
+        page.wait_for_timeout(700)
+        control_release = page.evaluate(
+            """() => { const l = document.getElementById('lg3-control-lens'); const c = document.getElementById('lg3-power-mode'); return {opacity: l ? getComputedStyle(l).opacity : null, pressed: c.classList.contains('lg3-control-press')}; }"""
+        )
+        check(
+            "controls run a pointer-driven spring lens",
+            control_press["lens"] and float(control_press["opacity"] or 0) > 0.5
+            and control_press["pressed"] and "matrix" in str(control_press["transform"])
+            and float(control_release["opacity"] or 0) < 0.05 and not control_release["pressed"],
+            {"press": control_press, "release": control_release},
+        )
         check(
             "Settings inner rows and card keep the glass rim",
             boxes["coverage"]["innerEngine"] and "inset" in str(boxes["rim"]),
             {"inner": boxes["coverage"]["innerEngine"], "rim": boxes["rim"][:120]},
         )
+        page.evaluate("window.hdsfdGlassPower.setMode('off')")
+        page.evaluate("switchTab('focus')")
+        page.wait_for_timeout(500)
+        page.evaluate(
+            """() => {
+              const el = document.getElementById('pomo-slider');
+              const r = el.getBoundingClientRect();
+              el.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0, pointerType: 'mouse', clientX: r.left + r.width * 0.4, clientY: r.top + r.height / 2}));
+              document.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, button: 0, pointerType: 'mouse', clientX: r.left + r.width * 0.7, clientY: r.top + r.height / 2}));
+            }"""
+        )
+        page.wait_for_timeout(150)
+        knob_press = page.evaluate(
+            """() => { const el = document.getElementById('pomo-slider'); return {dragging: el.classList.contains('lg3-knob-dragging'), x: el.style.getPropertyValue('--lg3-knob-x'), angle: el.style.getPropertyValue('--lg3-knob-angle')}; }"""
+        )
+        page.evaluate("document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, button: 0, pointerType: 'mouse'}))")
+        page.wait_for_timeout(200)
+        knob_release = page.evaluate(
+            """() => { const el = document.getElementById('pomo-slider'); return {dragging: el.classList.contains('lg3-knob-dragging'), x: el.style.getPropertyValue('--lg3-knob-x')}; }"""
+        )
+        check(
+            "slider knobs stretch and lean with the drag",
+            knob_press["dragging"] and float(knob_press["x"] or 1) > 1.1
+            and knob_press["angle"] not in ("", "0deg")
+            and not knob_release["dragging"] and float(knob_release["x"] or 0) == 1,
+            {"press": knob_press, "release": knob_release},
+        )
+        page.evaluate("switchTab('settings')")
+        # Let the slider's timed card ripple finish before measuring scroll
+        # sleep; otherwise a sub-second visual effect can land inside the probe.
+        page.wait_for_timeout(900)
         page.evaluate(
             """() => { const s = window.hdsfdGlass.system; window.__lg3renders = 0; const orig = s.render.bind(s); s.render = (...a) => { window.__lg3renders++; return orig(...a); }; }"""
         )
@@ -133,7 +188,7 @@ def main():
         )
         page.evaluate("document.getElementById('content-area').scrollTop = 0")
         page.evaluate("window.hdsfdGlassPower.setMode('on')")
-        page.wait_for_timeout(250)
+        page.wait_for_timeout(500)
         low_on = page.evaluate(
             """() => ({body: document.body.classList.contains('lg3-low'), select: document.getElementById('lg3-power-mode').value, reason: document.getElementById('lg3-power-reason').textContent})"""
         )
@@ -142,6 +197,23 @@ def main():
             low_on["body"] and low_on["select"] == "on" and "manual" in low_on["reason"].lower(),
             low_on,
         )
+        page.evaluate(
+            """() => {
+              const el = document.getElementById('lg3-power-mode');
+              const r = el.getBoundingClientRect();
+              el.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0, pointerType: 'mouse', clientX: r.left + r.width / 2, clientY: r.top + r.height / 2}));
+            }"""
+        )
+        page.wait_for_timeout(180)
+        frozen = page.evaluate(
+            """() => { const lens = document.getElementById('lg3-control-lens'); return {spring: !!window.hdsfdGlass.system.controlSpring, opacity: lens ? getComputedStyle(lens).opacity : null}; }"""
+        )
+        check(
+            "Low Power Mode freezes control physics",
+            not frozen["spring"] and float(frozen["opacity"] or 0) < 0.05,
+            frozen,
+        )
+        page.evaluate("document.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, button: 0, pointerType: 'mouse'}))")
         page.wait_for_timeout(1400)
         low_deep = page.evaluate(
             """() => ({deep: window.hdsfdGlass.system.powerDeep, width: document.getElementById('lg3-main-canvas').width, active: window.hdsfdGlass.system.powerActive})"""
@@ -252,6 +324,163 @@ def main():
             restored,
         )
         lost.close()
+
+        # ---------- WebGL loss while the user chose Off still explains fallback ----------
+        offlost = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
+        offlost.add_init_script("localStorage.setItem('hdsfd_low_power_mode', 'off')")
+        page = offlost.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(2200)
+        page.evaluate(
+            """() => { const gl = window.hdsfdGlass.system.gl; window.__lg3ext = gl.getExtension('WEBGL_lose_context'); if (window.__lg3ext) window.__lg3ext.loseContext(); }"""
+        )
+        page.wait_for_timeout(900)
+        off_state = page.evaluate(
+            """() => { const n = document.getElementById('lg3-low-power-notice'); return {css: document.body.classList.contains('lg3-css-fallback'), low: document.body.classList.contains('lg3-low'), heading: n && n.querySelector('b') ? n.querySelector('b').textContent : null, turnOff: !!(n && n.querySelector('[data-lg3-power-off]')), text: n ? n.innerText : null}; }"""
+        )
+        check(
+            "manual Off still gets one WebGL fallback notice",
+            off_state["css"] and not off_state["low"] and off_state["heading"] == "Liquid glass fallback"
+            and not off_state["turnOff"] and "webgl" in str(off_state["text"]).lower(),
+            off_state,
+        )
+        offlost.close()
+
+        # ---------- low-core device starts in Low Power ----------
+        lowend = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
+        lowend.add_init_script("Object.defineProperty(navigator, 'hardwareConcurrency', {get: () => 2});")
+        page = lowend.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(1800)
+        lowend_state = page.evaluate(
+            """() => ({low: document.body.classList.contains('lg3-low'), mode: window.hdsfdGlassPower.setting, reason: window.hdsfdGlassPower.reason, notice: !!document.getElementById('lg3-low-power-notice')})"""
+        )
+        check(
+            "a low-core device starts in Low Power Mode",
+            lowend_state["low"] and lowend_state["mode"] == "auto"
+            and "cpu cores" in lowend_state["reason"].lower() and lowend_state["notice"],
+            lowend_state,
+        )
+        lowend.close()
+
+        # ---------- repeated uncaught errors trigger Low Power ----------
+        errors = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
+        page = errors.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(2200)
+        page.evaluate(
+            """() => { for (let i = 0; i < 3; i += 1) window.dispatchEvent(new ErrorEvent('error', {message: 'qa synthetic error'})); }"""
+        )
+        page.wait_for_timeout(400)
+        error_state = page.evaluate(
+            """() => ({low: document.body.classList.contains('lg3-low'), reason: window.hdsfdGlassPower.reason, notice: !!document.getElementById('lg3-low-power-notice')})"""
+        )
+        check(
+            "repeated uncaught errors trigger Low Power Mode",
+            error_state["low"] and "error" in error_state["reason"].lower() and error_state["notice"],
+            error_state,
+        )
+        errors.close()
+
+        # ---------- a crash-recovery reload enters Low Power ----------
+        crashed = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
+        crashed.add_init_script("sessionStorage.setItem('hdsfd_lg3_boot', '1')")
+        page = crashed.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(1800)
+        crash_state = page.evaluate(
+            """() => ({low: document.body.classList.contains('lg3-low'), mode: window.hdsfdGlassPower.setting, reason: window.hdsfdGlassPower.reason, notice: !!document.getElementById('lg3-low-power-notice')})"""
+        )
+        check(
+            "a crash-recovery reload starts in Low Power Mode",
+            crash_state["low"] and crash_state["mode"] == "auto"
+            and "crash" in crash_state["reason"].lower() and crash_state["notice"],
+            crash_state,
+        )
+        crashed.close()
+
+        # ---------- low, unplugged battery enters Low Power ----------
+        battery = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
+        battery.add_init_script(
+            "Object.defineProperty(navigator, 'getBattery', {configurable: true, value: () => Promise.resolve({charging: false, level: 0.12, addEventListener() {}, removeEventListener() {}})});"
+        )
+        page = battery.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(1800)
+        battery_state = page.evaluate(
+            """() => ({low: document.body.classList.contains('lg3-low'), mode: window.hdsfdGlassPower.setting, reason: window.hdsfdGlassPower.reason, notice: !!document.getElementById('lg3-low-power-notice')})"""
+        )
+        check(
+            "a low unplugged battery starts in Low Power Mode",
+            battery_state["low"] and battery_state["mode"] == "auto"
+            and "battery" in battery_state["reason"].lower() and battery_state["notice"],
+            battery_state,
+        )
+        battery.close()
+
+        # ---------- repeated long tasks during a scroll enter Low Power ----------
+        janky = browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        )
+        janky.add_init_script(
+            "window.PerformanceObserver = class { constructor(cb) { window.__lg3LongTask = cb; } observe() {} disconnect() {} takeRecords() { return []; } };"
+        )
+        page = janky.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(1800)
+        page.evaluate(
+            """() => {
+              const power = window.hdsfdGlassPower;
+              power.readyAt = 0;
+              power.scrollingUntil = performance.now() + 5000;
+              const list = {getEntries: () => [{duration: 100, startTime: performance.now()}]};
+              for (let i = 0; i < 6; i += 1) window.__lg3LongTask(list);
+            }"""
+        )
+        page.wait_for_timeout(350)
+        long_state = page.evaluate(
+            """() => ({low: document.body.classList.contains('lg3-low'), mode: window.hdsfdGlassPower.setting, count: window.hdsfdGlassPower.longTasks.length, reason: window.hdsfdGlassPower.reason, notice: !!document.getElementById('lg3-low-power-notice')})"""
+        )
+        check(
+            "repeated long tasks while scrolling enter Low Power Mode",
+            long_state["low"] and long_state["mode"] == "auto" and long_state["count"] >= 6
+            and "long tasks" in long_state["reason"].lower() and long_state["notice"],
+            long_state,
+        )
+        janky.close()
+
+        # ---------- short desktop windows keep the dock off the Focus CTA ----------
+        short = browser.new_context(
+            viewport={"width": 1280, "height": 720}, device_scale_factor=1, service_workers="block"
+        )
+        page = short.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(2600)
+        short_layout = page.evaluate(
+            """() => {
+              const button = [...document.querySelectorAll('button, a')].find(el => /Enter Zen Mode/.test(el.textContent || ''));
+              const nav = document.getElementById('hdsfd-liquid-nav').getBoundingClientRect();
+              const r = button && button.getBoundingClientRect();
+              return {button: r ? [r.top, r.bottom] : null, nav: [nav.top, nav.bottom], overlap: !!(r && r.bottom > nav.top && r.top < nav.bottom)};
+            }"""
+        )
+        check(
+            "1280x720: the dock does not cover the Focus CTA",
+            bool(short_layout["button"]) and not short_layout["overlap"]
+            and short_layout["button"][1] <= short_layout["nav"][0],
+            short_layout,
+        )
+        short.close()
 
         # ---------- sustained low frame rate auto-enables Low Power ----------
         slow = browser.new_context(
@@ -364,6 +593,19 @@ def main():
                     and (mobile_coverage["webgl"] or mobile_coverage["cssFallback"]),
                     mobile_coverage,
                 )
+                page.wait_for_timeout(900)
+                tree_state = page.evaluate(
+                    """() => {
+                      const s = window.hdsfdGlass.system;
+                      const w = document.getElementById('tree-svg-wrapper').getBoundingClientRect();
+                      const t = s.treeRect;
+                      return {hasImage: !!s.treeImage, tree: t ? [t.left, t.top, t.width, t.height] : null, wrap: [w.left, w.top, w.width, w.height]};
+                    }"""
+                )
+                match = bool(tree_state["hasImage"] and tree_state["tree"])
+                if match:
+                    match = all(abs(tree_state["tree"][i] - tree_state["wrap"][i]) <= 2 for i in range(4))
+                check("390px: the glass backdrop recaptures the resized tree", match, tree_state)
             context.close()
 
         # ---------- guest music: the YouTube iframe stays invisible ----------
@@ -485,6 +727,11 @@ def main():
             "midnight": "crown", "obsidian": "obsidian", "cyber": "ios26", "ocean": "hydro",
             "sunset": "burgundy", "forest": "eco", "aurora": "crown", "rose": "burgundy",
         }
+        expected_tints = {
+            "midnight": "237, 233, 254", "obsidian": "245, 245, 247", "cyber": "245, 232, 255",
+            "ocean": "224, 247, 255", "sunset": "255, 233, 222", "forest": "227, 255, 244",
+            "aurora": "224, 251, 255", "rose": "255, 228, 239",
+        }
         for key, preset in expected_themes.items():
             page.evaluate(f"setTheme('{key}')")
             page.wait_for_timeout(280)
@@ -493,6 +740,15 @@ def main():
                 f"theme {key} re-tints the v3 glass",
                 engine.get("theme") == key and engine.get("preset") == preset,
                 engine,
+            )
+            tint = page.evaluate(
+                """() => { const root = getComputedStyle(document.documentElement); const el = document.querySelector('.lg3-css'); return {tint: root.getPropertyValue('--lg3-tint-rgb').trim(), frost: root.getPropertyValue('--lg3-frost').trim(), background: el ? getComputedStyle(el).backgroundImage : ''}; }"""
+            )
+            check(
+                f"theme {key} tint reaches the static glass",
+                tint["tint"] == expected_tints[key] and bool(tint["frost"])
+                and f"rgba({expected_tints[key]}" in tint["background"],
+                tint,
             )
         page.evaluate("setTheme('cyber')")
         page.wait_for_timeout(300)

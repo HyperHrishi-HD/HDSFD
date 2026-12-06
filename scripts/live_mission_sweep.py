@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Deeper live checks that the main browser suite does not cover.
 
-Run with --write-baseline once against the pre-change deployment to record the
-glass signatures of two untouched desktop pages. A normal run compares the same
-pages against that file, then checks tree visibility through glass, desktop
-layout, Part 3 note/calendar behaviour, the two browser-side AI fallback paths,
-and a genuinely different music track.
+Checks the deployed v3 material on the dashboard, tasks and Settings pages,
+tree visibility through glass, desktop layout, Part 3 note/calendar behaviour,
+the two browser-side AI fallback paths, and a genuinely different music track.
 """
 
 import io
@@ -23,10 +21,8 @@ if hasattr(sys.stdout, "reconfigure"):
 
 BASE = os.environ.get("HDSFD_LIVE_BASE", "https://hdsfd.pythonanywhere.com").rstrip("/")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BASELINE_PATH = os.path.join(ROOT, "tests", "fixtures", "glass_baseline.json")
 FAILS = []
 SUFFIX = str(int(time.time()))
-WRITE_BASELINE = "--write-baseline" in sys.argv
 
 
 def check(name, ok, detail=""):
@@ -75,46 +71,6 @@ def scroll_to(page, selector):
     page.wait_for_timeout(250)
 
 
-def glass_signature(page, selector):
-    return page.evaluate(
-        """(selector) => {
-          const els = [...document.querySelectorAll(selector)];
-          const el = els.find(e => {
-            const s = getComputedStyle(e); const r = e.getBoundingClientRect();
-            return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 4 && r.height > 4;
-          });
-          if (!el) return null;
-          const s = getComputedStyle(el); const r = el.getBoundingClientRect();
-          return {
-            selector,
-            backgroundImage: s.backgroundImage,
-            backgroundColor: s.backgroundColor,
-            backdropFilter: s.backdropFilter,
-            webkitBackdropFilter: s.webkitBackdropFilter,
-            borderColor: s.borderColor,
-            boxShadow: s.boxShadow,
-            rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]
-          };
-        }""",
-        selector,
-    )
-
-
-def rgb_sample(page, box, inset=16, size=24):
-    x, y, w, h = box
-    left = max(0, int(x + w - inset - size))
-    top = max(0, int(y + inset))
-    shot = Image.open(io.BytesIO(page.screenshot(clip={"x": left, "y": top, "width": size, "height": size})))
-    return shot.convert("RGB").resize((1, 1)).getpixel((0, 0))
-
-
-def rgb_region(page, left, top, size):
-    """Mean colour of one square at an exact viewport position."""
-    shot = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
-    left, top, size = int(left), int(top), int(size)
-    return shot.crop((left, top, left + size, top + size)).resize((1, 1)).getpixel((0, 0))
-
-
 def image_diff(a, b):
     """Largest local mean difference, so a thin tree limb still counts."""
     a = a.convert("RGB")
@@ -130,25 +86,43 @@ def image_diff(a, b):
     return best
 
 
-def signature_with_pixel(page, selector):
-    sig = glass_signature(page, selector)
-    if not sig:
-        return None
-    sig["rgb"] = rgb_sample(page, sig["rect"])
-    sig.pop("rect", None)
-    return sig
-
-
-def write_baseline(page):
-    signatures = {}
-    page.evaluate("switchTab('focus')")
-    page.wait_for_timeout(700)
-    signatures["dashboard"] = signature_with_pixel(page, "#tab-focus .glass-card")
-    page.evaluate("switchTab('tasks-notes')")
-    page.wait_for_timeout(700)
-    signatures["tasks"] = signature_with_pixel(page, "#calendar-panel")
-    print("GLASS_BASELINE_JSON=" + json.dumps(signatures, sort_keys=True))
-    check("baseline captured for dashboard and tasks glass", all(signatures.values()), signatures)
+def v3_surface_parity(page):
+    cases = (
+        ("dashboard", "focus", "#tab-focus .glass-card"),
+        ("tasks", "tasks-notes", "#calendar-panel"),
+    )
+    for name, tab, selector in cases:
+        page.evaluate(f"switchTab('{tab}')")
+        page.wait_for_timeout(500)
+        state = page.evaluate(
+            """(selector) => {
+              const all = [...document.querySelectorAll(selector)];
+              const el = all.find(node => {
+                const s = getComputedStyle(node); const r = node.getBoundingClientRect();
+                return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 4 && r.height > 4;
+              });
+              if (!el) return null;
+              const s = getComputedStyle(el);
+              return {
+                version: window.hdsfdGlass ? window.hdsfdGlass.version : null,
+                surface: el.classList.contains('lg3-surface'),
+                webgl: el.classList.contains('lg3-webgl'),
+                css: el.classList.contains('lg3-css'),
+                blur: s.backdropFilter || s.webkitBackdropFilter,
+                shadow: s.boxShadow,
+                canvas: !!document.getElementById('lg3-main-canvas'),
+                preset: window.hdsfdGlass ? window.hdsfdGlass.metrics().preset : null
+              };
+            }""",
+            selector,
+        )
+        check(
+            f"desktop {name} uses the shared v3 glass material",
+            bool(state) and state["surface"] and (state["webgl"] or state["css"])
+            and state["blur"] in ("none", "") and "inset" in state["shadow"]
+            and state["canvas"] and str(state["version"]).startswith("3."),
+            state,
+        )
 
 
 def desktop_parity(page):
@@ -182,6 +156,7 @@ def desktop_parity(page):
 
 
 def settings_light_themes(page):
+    seen_tints = []
     for theme in ("ocean", "aurora"):
         page.evaluate(
             """(theme) => { setTheme(theme); switchTab('settings');
@@ -194,41 +169,31 @@ def settings_light_themes(page):
             """() => {
               const outer = document.querySelector('#tab-settings > .glass-card');
               const inner = document.querySelector('#tab-settings > .glass-card > .glass');
-              const rect = el => { const r = el.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height}; };
               const style = getComputedStyle(inner);
-              return {outer: rect(outer), inner: rect(inner), blur: style.backdropFilter,
+              return {blur: style.backdropFilter,
                       outerBlur: getComputedStyle(outer).backdropFilter,
-                      background: style.backgroundColor, shadow: style.boxShadow};
+                      background: style.backgroundColor, shadow: style.boxShadow,
+                      innerSurface: inner.classList.contains('lg3-surface') && inner.classList.contains('lg3-css'),
+                      outerSurface: outer.classList.contains('lg3-surface') &&
+                        (outer.classList.contains('lg3-webgl') || outer.classList.contains('lg3-css')),
+                      tint: getComputedStyle(document.documentElement).getPropertyValue('--lg3-tint-rgb').trim(),
+                      frost: getComputedStyle(document.documentElement).getPropertyValue('--lg3-frost').trim()};
             }"""
         )
-        # Compare at one vertical position. Sampling the outer card at its top
-        # edge and the inner row lower down measures the page gradient, not glass.
-        outer_box, inner_box = boxes["outer"], boxes["inner"]
-        size = max(8, min(18, int(inner_box["x"] - outer_box["x"] - 6)))
-        top = inner_box["y"] + 10
-        if top < 0 or top + size > 900 or inner_box["x"] < 0 or inner_box["x"] + 10 + size > 1440:
-            check(
-                f"desktop Settings glass under theme-{theme} matches its card",
-                False,
-                {"reason": "card outside the viewport after scroll reset", "outer": outer_box, "inner": inner_box},
-            )
-            continue
-        outer = rgb_region(page, outer_box["x"] + 3, top, size)
-        inner = rgb_region(page, inner_box["x"] + 10, top, size)
-        diff = sum(abs(int(a) - int(b)) for a, b in zip(outer, inner)) / 3.0
-        inner_alpha = boxes["background"].replace(" ", "")
-        no_second_layer = (
-            boxes["blur"] in ("none", "")
-            and boxes["shadow"] == "none"
-            and ("0)" in inner_alpha or "0.0" in inner_alpha)
-        )
+        if boxes["tint"]:
+            seen_tints.append(boxes["tint"])
         check(
-            f"desktop Settings inner glass under theme-{theme} adds no second layer",
-            no_second_layer and "blur" in (boxes["outerBlur"] or ""),
-            {"pixelDelta": round(diff, 1), "outerBlur": boxes["outerBlur"],
-             "innerBlur": boxes["blur"], "innerBackground": boxes["background"],
-             "innerShadow": boxes["shadow"], "note": "outer owns the blur; the pixel delta is background-dependent"},
+            f"desktop Settings under theme-{theme} uses v3 glass on both layers",
+            boxes["innerSurface"] and boxes["outerSurface"]
+            and boxes["blur"] in ("none", "") and boxes["outerBlur"] in ("none", "")
+            and "inset" in boxes["shadow"] and boxes["tint"] and boxes["frost"],
+            boxes,
         )
+    check(
+        "theme switch re-tints the static glass instead of leaving Midnight behind",
+        len(seen_tints) == 2 and seen_tints[0] != seen_tints[1],
+        {"tints": seen_tints},
+    )
 
 
 def tree_through_panels(page):
@@ -574,42 +539,21 @@ def main():
         context = browser.new_context(
             viewport={"width": 1440, "height": 900}, device_scale_factor=1, service_workers="block"
         )
+        context.add_init_script(
+            f"localStorage.setItem('hdsfd_auth_token', {token!r});"
+            f"localStorage.setItem('hdsfd_auth_user', {username!r});"
+            f"localStorage.setItem('hdsfd_auth_expires', {expires!r});"
+        )
         page = context.new_page()
         page.goto(BASE, wait_until="domcontentloaded")
         page.wait_for_timeout(3500)
         page.add_style_tag(content="*, *::before, *::after { animation: none !important; transition: none !important; }")
-        if WRITE_BASELINE:
-            write_baseline(page)
-            context.close()
-            browser.close()
-            return finish()
 
         desktop_parity(page)
+        v3_surface_parity(page)
         settings_light_themes(page)
         tree_through_panels(page)
         part3_checks(page)
-
-        check("pre-change desktop glass baseline exists", os.path.exists(BASELINE_PATH), BASELINE_PATH)
-        if os.path.exists(BASELINE_PATH):
-            with open(BASELINE_PATH, "r", encoding="utf-8") as handle:
-                baseline = json.load(handle)
-            page.mouse.move(0, 0)
-            page.evaluate("switchTab('focus')")
-            page.wait_for_timeout(600)
-            current_dashboard = signature_with_pixel(page, "#tab-focus .glass-card")
-            page.mouse.move(0, 0)
-            page.evaluate("switchTab('tasks-notes')")
-            page.wait_for_timeout(600)
-            current_tasks = signature_with_pixel(page, "#calendar-panel")
-            for name, current in (("dashboard", current_dashboard), ("tasks", current_tasks)):
-                old = baseline.get(name) or {}
-                same = all(current.get(k) == old.get(k) for k in ("backgroundImage", "backgroundColor", "backdropFilter", "borderColor", "boxShadow"))
-                rgb_diff = sum(abs(int(a) - int(b)) for a, b in zip(current.get("rgb", (0, 0, 0)), old.get("rgb", (0, 0, 0)))) / 3.0
-                check(
-                    f"desktop {name} glass matches its pre-change signature",
-                    same and rgb_diff <= 8,
-                    {"same": same, "rgb_diff": round(rgb_diff, 1), "before": old, "after": current},
-                )
         context.close()
 
         ai_fallback_checks(browser)
