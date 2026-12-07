@@ -1,5 +1,5 @@
 // HDSFD Progressive Web App Service Worker
-const CACHE_NAME = 'hdsfd-cache-v3.9';
+const CACHE_NAME = 'hdsfd-cache-v3.10';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

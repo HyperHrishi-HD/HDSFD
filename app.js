@@ -867,7 +867,7 @@ function renderDirectGTasks() {
           </div>
 
           <div class="flex items-start gap-2.5 overflow-hidden flex-1">
-            <input type="checkbox" ${t.completed ? 'checked' : ''} onchange="toggleTaskState('${t.id}')" class="w-4 h-4 mt-0.5 accent-purple-400 cursor-pointer flex-shrink-0">
+            <input type="checkbox" ${t.completed ? 'checked' : ''} onchange="toggleTaskState('${t.id}')" class="hdsfd-task-checkbox w-4 h-4 mt-0.5 accent-purple-400 cursor-pointer flex-shrink-0">
             
             <div class="flex flex-col truncate flex-1 text-left">
               <span class="text-xs ${t.completed ? 'line-through text-white/40' : 'text-white font-semibold'} truncate">${t.title}</span>

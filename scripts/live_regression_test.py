@@ -265,6 +265,32 @@ def main():
             )
             check("task creation persists and renders", bool(task) and title in page.inner_text("body"), task)
             if task:
+                page.evaluate(
+                    """(id) => {
+                      const t = allData.find(d => d.id === id);
+                      t.subtasks = [{title: 'Regression subtask', completed: false}];
+                      expandedSubtasksMap[id] = true;
+                      renderDirectGTasks();
+                    }""",
+                    task["id"],
+                )
+                page.wait_for_timeout(400)
+                checkboxes = page.evaluate(
+                    """(id) => {
+                      const top = document.querySelector(`.task-card input.hdsfd-task-checkbox[onchange*="${id}"]`);
+                      if (!top) return null;
+                      const card = top.closest('.task-card');
+                      const subs = [...card.querySelectorAll('input[type="checkbox"]')].filter(input => input !== top);
+                      return {top: top.getBoundingClientRect().width, subtasks: subs.map(input => input.getBoundingClientRect().width)};
+                    }""",
+                    task["id"],
+                )
+                check(
+                    "subtask checkboxes keep their compact size",
+                    bool(checkboxes) and checkboxes["top"] >= 20 and len(checkboxes["subtasks"]) == 1
+                    and all(10 <= width <= 14 for width in checkboxes["subtasks"]),
+                    checkboxes,
+                )
                 before = page.evaluate("getUserCoinsBalance()")
                 page.evaluate("(id) => toggleTaskState(id)", task["id"])
                 page.wait_for_timeout(500)

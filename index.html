@@ -2388,7 +2388,7 @@
       border-bottom: 1px solid var(--reskin-line) !important;
       border-radius: 12px !important;
     }
-    #dashboard .task-card input[type="checkbox"] {
+    #dashboard .task-card input.hdsfd-task-checkbox {
       appearance: none;
       -webkit-appearance: none;
       width: 22px;
@@ -2405,16 +2405,30 @@
       cursor: pointer;
       transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
     }
-    #dashboard .task-card input[type="checkbox"]:hover { border-color: rgba(var(--lg3-accent-rgb), 0.65); }
-    #dashboard .task-card input[type="checkbox"]:checked {
+    #dashboard .task-card input.hdsfd-task-checkbox:hover { border-color: rgba(var(--lg3-accent-rgb), 0.65); }
+    #dashboard .task-card input.hdsfd-task-checkbox:checked {
       background-color: rgba(var(--lg3-accent-rgb), 0.88);
       border-color: rgba(var(--lg3-accent-rgb), 0.95);
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='10' viewBox='0 0 13 10'%3E%3Cpath d='M1 5.2 4.6 8.8 12 1.4' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     }
-    #dashboard .task-card input[type="checkbox"]:active { transform: scale(0.9); }
-    #dashboard .task-card input[type="checkbox"]:focus-visible {
+    #dashboard .task-card input.hdsfd-task-checkbox:active { transform: scale(0.9); }
+    #dashboard .task-card input.hdsfd-task-checkbox:focus-visible {
       outline: 2px solid rgba(var(--lg3-accent-rgb), 0.8);
       outline-offset: 2px;
+    }
+    @media (forced-colors: active) {
+      /* Keep the native control in High Contrast mode: a forced white canvas
+         erased the white SVG check, leaving no visible completed state. */
+      #dashboard .task-card input.hdsfd-task-checkbox {
+        appearance: auto;
+        -webkit-appearance: auto;
+        accent-color: Highlight;
+        width: 18px;
+        height: 18px;
+        border: 0;
+        background: none;
+        box-shadow: none;
+      }
     }
     #schedule-cards-list > .glass {
       padding: 12px 10px !important;
@@ -3009,6 +3023,17 @@
     .hdsfd-switch input:focus-visible + .hdsfd-switch-track {
       outline: 2px solid rgba(var(--lg3-accent-rgb), 0.8);
       outline-offset: 2px;
+    }
+    @media (forced-colors: active) {
+      .hdsfd-switch-track {
+        background: ButtonFace;
+        border-color: ButtonText;
+      }
+      .hdsfd-switch input:checked + .hdsfd-switch-track {
+        background: Highlight;
+        border-color: Highlight;
+      }
+      .hdsfd-switch-track::after { background: ButtonText; }
     }
     /* One shared lens follows a press, stretches with pointer velocity and
        springs back when released. It is pointer-events:none, so the control's
@@ -4967,7 +4992,7 @@
     </div>
 
     <script src="vendor/katex/katex.min.js"></script>
-    <script src="app.js?v=7.5"></script>
+    <script src="app.js?v=7.6"></script>
   <script src="hdsfd-ui.js?v=2"></script>
   <script type="module" src="liquid-glass.js?v=3.1.4"></script>
   </body>
