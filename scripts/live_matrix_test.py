@@ -259,9 +259,9 @@ def main():
     app_version = re.search(r"app\.js\?v=([0-9.]+)", html)
     ui_version = re.search(r"hdsfd-ui\.js\?v=([0-9.]+)", html)
     sw_version = re.search(r"hdsfd-cache-v([0-9.]+)", sw)
-    check("served page uses app.js v8.3", bool(app_version) and app_version.group(1) == "8.3", app_version.group(0) if app_version else "missing")
-    check("served page uses hdsfd-ui.js v4", bool(ui_version) and ui_version.group(1) == "4", ui_version.group(0) if ui_version else "missing")
-    check("served service worker uses cache v3.19", bool(sw_version) and sw_version.group(1) == "3.19", sw_version.group(0) if sw_version else "missing")
+    check("served page uses app.js v8.4", bool(app_version) and app_version.group(1) == "8.4", app_version.group(0) if app_version else "missing")
+    check("served page uses hdsfd-ui.js v5", bool(ui_version) and ui_version.group(1) == "5", ui_version.group(0) if ui_version else "missing")
+    check("served service worker uses cache v3.20", bool(sw_version) and sw_version.group(1) == "3.20", sw_version.group(0) if sw_version else "missing")
     username, token, expires = login()
     check("matrix account", bool(token), username)
     if not token:
@@ -398,6 +398,75 @@ def main():
         check("checked task checkbox announces the inverse action", "incomplete" in (checked["aria"] or "").lower(), checked)
         page.locator(".task-card input.hdsfd-task-checkbox").first.click()
         page.wait_for_timeout(250)
+
+        # ---------- shared chip primitive: focus retention and phone targets ----------
+        chip_target = page.evaluate(
+            """()=>{const b=[...document.querySelectorAll('.gtask-tab-btn')].find(x=>x.getAttribute('aria-pressed')!=='true'); if(!b) return null; b.focus(); return b.id;}"""
+        )
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(450)
+        chip_after = page.evaluate(
+            """()=>{const a=document.activeElement; return {id:a?a.id:null,aria:a?a.getAttribute('aria-pressed'):null,active:a?a.classList.contains('is-active'):false};}"""
+        )
+        check("task filter keeps keyboard focus after its re-render", bool(chip_target) and chip_after["id"] == chip_target and chip_after["aria"] == "true" and chip_after["active"], {"target": chip_target, "after": chip_after})
+
+        def chip_heights(selector):
+            return page.evaluate(
+                """(s)=>[...document.querySelectorAll(s)].filter(e=>e.getBoundingClientRect().height>0).map(e=>{const r=e.getBoundingClientRect(); return {t:(e.innerText||'').replace(/[^\x20-\x7e]/g,'').trim().slice(0,16),h:+r.height.toFixed(1),w:+r.width.toFixed(1),aria:e.getAttribute('aria-pressed')};})""",
+                selector,
+            )
+
+        composer_chips = chip_heights(".task-chip, .task-add-btn, .gtask-tab-btn")
+        check("390px composer and task-filter chips are at least 44px", composer_chips and all(c["h"] >= 43.5 and c["w"] >= 43.5 for c in composer_chips), composer_chips[:6])
+
+        page.evaluate("switchTab('settings'); setTheme('daylight')")
+        page.wait_for_timeout(450)
+        theme_chips = chip_heights(".theme-select-btn")
+        theme_ring = page.evaluate(
+            """()=>{const e=document.querySelector('.theme-select-btn.is-active'); const s=e?getComputedStyle(e):null; return e?{aria:e.getAttribute('aria-pressed'),outline:s.outline,width:s.outlineWidth}:null;}"""
+        )
+        check("390px theme cards are at least 44px", theme_chips and all(c["h"] >= 43.5 for c in theme_chips), theme_chips[:3])
+        check("selected theme keeps a solid accent ring in daylight", theme_ring and theme_ring["aria"] == "true" and theme_ring["width"] == "2px" and "none" not in theme_ring["outline"], theme_ring)
+        page.evaluate("setTheme('midnight'); switchTab('tasks-notes'); switchTab2Subview('schedule')")
+        page.wait_for_timeout(450)
+        sched_chips = chip_heights(".sched-day-btn")
+        check("390px schedule day chips are at least 44px", sched_chips and all(c["h"] >= 43.5 and c["w"] >= 43.5 for c in sched_chips), sched_chips[:4])
+
+        page.evaluate("openAddScheduleModal()")
+        page.wait_for_timeout(350)
+        day_defaults = page.evaluate(
+            """()=>[...document.querySelectorAll('.sched-day-toggle')].map(e=>({day:e.dataset.day,aria:e.getAttribute('aria-pressed'),active:e.classList.contains('is-active'),legacy:e.className.includes('bg-purple-500/30')}))"""
+        )
+        weekdays_on = all(d["aria"] == "true" and d["active"] and not d["legacy"] for d in day_defaults if d["day"] in ("Mon", "Tue", "Wed", "Thu", "Fri"))
+        weekend_off = all(d["aria"] == "false" and not d["active"] and not d["legacy"] for d in day_defaults if d["day"] in ("Sat", "Sun"))
+        check("Add Class day picker uses shared chip state on open", weekdays_on and weekend_off, day_defaults)
+        page.evaluate("document.querySelector('.sched-day-toggle[data-day=\"Mon\"]').click()")
+        page.wait_for_timeout(250)
+        day_after = page.evaluate(
+            """()=>{const e=document.querySelector('.sched-day-toggle[data-day=\"Mon\"]'); return {aria:e.getAttribute('aria-pressed'),active:e.classList.contains('is-active'),legacy:e.className.includes('bg-purple-500/30')};}"""
+        )
+        check("deselecting a day clears both shared and legacy state", day_after["aria"] == "false" and not day_after["active"] and not day_after["legacy"], day_after)
+        page.evaluate("closeAddScheduleModal()")
+        page.wait_for_timeout(250)
+
+        page.evaluate("openMusicPlayer(); musicSetView('home')")
+        page.wait_for_timeout(650)
+        music_chips = chip_heights(".music-chip")
+        page.evaluate("musicSetView('queue')")
+        page.wait_for_timeout(400)
+        music_toggles = chip_heights(".music-mini-toggle")
+        check("390px music discovery chips are at least 44px", music_chips and all(c["h"] >= 43.5 for c in music_chips), music_chips[:4])
+        check("390px music radio/autoplay chips are at least 44px", len(music_toggles) == 2 and all(c["h"] >= 43.5 and c["w"] >= 43.5 for c in music_toggles), music_toggles)
+        page.evaluate("closeMusicPlayer(); enterZenMode()")
+        page.wait_for_timeout(500)
+        zen_chip = chip_heights("#zen-pomo-toggle")
+        check("390px Zen focus chip is at least 44px", zen_chip and zen_chip[0]["h"] >= 43.5 and zen_chip[0]["w"] >= 43.5, zen_chip)
+        page.evaluate("exitZenMode(); switchTab('notes')")
+        page.wait_for_timeout(450)
+        ai_chip = chip_heights("#ai-pro-mode-toggle")
+        check("390px AI Pro mode chip is at least 44px", ai_chip and ai_chip[0]["h"] >= 43.5 and ai_chip[0]["w"] >= 43.5, ai_chip)
+        page.evaluate("switchTab('tasks-notes')")
+        page.wait_for_timeout(400)
 
         # focus order at both breakpoints, resize both directions
         order_checks = []

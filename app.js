@@ -792,21 +792,45 @@ function renderTaskListTabs() {
   const tabsContainer = document.getElementById('gtasks-list-tabs');
   if (!tabsContainer) return;
 
-  const allActive = activeGTaskListFilter === 'all';
-  let tabsHtml = `<button type="button" onclick="filterGTasksByList('all')" class="gtask-tab-btn${allActive ? ' is-active' : ''}" aria-pressed="${allActive}">All Tasks</button>`;
-  
   const folders = getAvailableFolders();
-
-  folders.forEach(f => {
-    const isActive = activeGTaskListFilter.toLowerCase() === f.toLowerCase();
-    tabsHtml += `<button type="button" onclick="filterGTasksByList('${f}')" class="gtask-tab-btn${isActive ? ' is-active' : ''}" aria-pressed="${isActive}">${f}</button>`;
+  tabsContainer.innerHTML = '<button id="gtask-filter-all" type="button" data-filter-key="all" class="hdsfd-chip hdsfd-chip--filter gtask-tab-btn">All Tasks</button>';
+  folders.forEach((f, index) => {
+    const btn = document.createElement('button');
+    btn.id = `gtask-filter-${index}`;
+    btn.type = 'button';
+    btn.dataset.filterKey = f;
+    btn.className = 'hdsfd-chip hdsfd-chip--filter gtask-tab-btn';
+    btn.textContent = f;
+    tabsContainer.appendChild(btn);
   });
-  tabsContainer.innerHTML = tabsHtml;
+  // The generated chips carry no state; the shared setter owns the selected
+  // class and aria pair so the render cannot drift from filter activation.
+  tabsContainer.querySelectorAll('.gtask-tab-btn').forEach(btn => {
+    setChipPressed(btn, String(btn.dataset.filterKey || 'all').toLowerCase() === activeGTaskListFilter.toLowerCase());
+  });
+  // One delegated handler avoids folder names ever entering inline JS/HTML.
+  if (!tabsContainer.dataset.filterBound) {
+    tabsContainer.dataset.filterBound = '1';
+    tabsContainer.addEventListener('click', event => {
+      const btn = event.target.closest('.gtask-tab-btn');
+      if (!btn || !tabsContainer.contains(btn)) return;
+      filterGTasksByList(btn.dataset.filterKey || 'all', btn);
+    });
+  }
 }
 
-function filterGTasksByList(listKey) {
+function filterGTasksByList(listKey, source) {
   activeGTaskListFilter = listKey;
   renderDirectGTasks();
+  // The filter strip is rebuilt by the render; put keyboard focus back on the
+  // chosen chip so activating a filter does not drop the user on the body.
+  const focusedId = source && source.id;
+  if (focusedId) {
+    requestAnimationFrame(() => {
+      const chip = document.getElementById(focusedId);
+      if (chip) chip.focus({ preventScroll: true });
+    });
+  }
 }
 
 // ===== ULTRA-GLASS TASKS VIEW =====
@@ -1968,25 +1992,19 @@ if (document.readyState === 'loading') {
 function filterScheduleDay(day) {
   activeScheduleDayFilter = day;
   document.querySelectorAll('.sched-day-btn').forEach(btn => {
-    if (btn.getAttribute('data-day') === day) {
-      btn.className = 'sched-day-btn active px-2.5 py-1 rounded-lg text-[10px] font-bold bg-purple-500/30 text-purple-200 border border-purple-500/40 whitespace-nowrap transition-all';
-    } else {
-      btn.className = 'sched-day-btn px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white/5 hover:bg-white/10 text-white/70 border border-white/10 whitespace-nowrap transition-all';
-    }
+    setChipPressed(btn, btn.getAttribute('data-day') === day);
   });
   renderScheduleGrid();
 }
 
 function toggleScheduleDaySelect(btn, day) {
-  if (selectedScheduleDays.includes(day)) {
-    selectedScheduleDays = selectedScheduleDays.filter(d => d !== day);
-    btn.classList.remove('bg-purple-500/30', 'text-purple-200', 'border-purple-400');
-    btn.classList.add('bg-white/10', 'text-white/70', 'border-white/10');
-  } else {
+  const selected = !selectedScheduleDays.includes(day);
+  if (selected) {
     selectedScheduleDays.push(day);
-    btn.classList.add('bg-purple-500/30', 'text-purple-200', 'border-purple-400');
-    btn.classList.remove('bg-white/10', 'text-white/70', 'border-white/10');
+  } else {
+    selectedScheduleDays = selectedScheduleDays.filter(d => d !== day);
   }
+  setChipPressed(btn, selected);
 }
 
 function selectScheduleColor(color) {
@@ -2032,16 +2050,9 @@ function openAddScheduleModal(editId = null) {
     selectedScheduleColor = 'purple';
   }
 
-  // Update Days UI buttons
+  // Update Days UI buttons through the shared chip state setter.
   document.querySelectorAll('.sched-day-toggle').forEach(btn => {
-    const d = btn.getAttribute('data-day');
-    if (selectedScheduleDays.includes(d)) {
-      btn.classList.add('bg-purple-500/30', 'text-purple-200', 'border-purple-400');
-      btn.classList.remove('bg-white/10', 'text-white/70', 'border-white/10');
-    } else {
-      btn.classList.remove('bg-purple-500/30', 'text-purple-200', 'border-purple-400');
-      btn.classList.add('bg-white/10', 'text-white/70', 'border-white/10');
-    }
+    setChipPressed(btn, selectedScheduleDays.includes(btn.getAttribute('data-day')));
   });
 
   selectScheduleColor(selectedScheduleColor);
@@ -4058,6 +4069,14 @@ function hdsfdIcon(name, extraClass) {
   return `<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#i-${name}"></use></svg>`;
 }
 
+// One owner for chip selection state so the visual class and aria-pressed can
+// never drift apart across filters, music toggles, themes and the Zen timer.
+function setChipPressed(el, pressed) {
+  if (!el) return;
+  el.classList.toggle('is-active', !!pressed);
+  el.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+}
+
 // ===== LIVE WORKSPACE CONTEXT SENT WITH EVERY AI MESSAGE =====
 // Only the slice an answer can use: open work first, then a little recent
 // history. Keeps every request small so replies stay fast.
@@ -4280,11 +4299,7 @@ function applyAIProModeState() {
   const toggle = document.getElementById('ai-pro-mode-toggle');
   if (!toggle) return;
   const on = aiProModeEnabled();
-  toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
-  toggle.classList.toggle('text-amber-300', on);
-  toggle.classList.toggle('text-slate-400', !on);
-  toggle.classList.toggle('border-amber-400/50', on);
-  toggle.classList.toggle('border-white/10', !on);
+  setChipPressed(toggle, on);
   toggle.title = on
     ? 'Pro Cloud Mode is on: Puter.js runs your message before the shared engines'
     : 'Pro Cloud Mode is off: use the shared 10-key Google AI pool, then on-device WebLLM';
@@ -6209,7 +6224,7 @@ function musicRenderResults() {
         <div class="music-empty-icon">${hdsfdIcon('triangle-alert')}</div>
         <div class="music-empty-title">Search failed</div>
         <div class="music-empty-sub">${musicGuestMode() ? 'Guest mode uses YouTube search only. Try again, or sign in for the full player.' : 'YouTube may be blocking this network. Check your connection and try again.'}</div>
-        <button type="button" class="music-retry-btn" onclick="musicSearch(musicState.query, false)">Try again</button>
+        <button type="button" class="hdsfd-chip music-retry-btn" onclick="musicSearch(musicState.query, false)">Try again</button>
       </div>`;
     return;
   }
@@ -6454,7 +6469,7 @@ function musicRenderFeed() {
         <div class="music-empty-sub">${guest
           ? 'The search-only feed could not load. Try again, or search above. Guests get ads and low-quality audio.'
           : 'Search for a track, or pull the feed again.'}</div>
-        <button type="button" class="music-retry-btn" onclick="musicLoadFeed(true)">${guest ? 'Try again' : 'Load the feed'}</button>
+        <button type="button" class="hdsfd-chip music-retry-btn" onclick="musicLoadFeed(true)">${guest ? 'Try again' : 'Load the feed'}</button>
       </div>`;
     return;
   }
@@ -7110,17 +7125,15 @@ function musicUpdateToggles() {
   const radio = document.getElementById('music-radio-toggle');
   if (radio) {
     const guest = musicGuestMode();
-    radio.classList.toggle('is-on', musicState.radio && !guest);
+    setChipPressed(radio, musicState.radio && !guest);
     radio.classList.toggle('is-disabled', guest);
-    radio.setAttribute('aria-pressed', musicState.radio && !guest ? 'true' : 'false');
     radio.disabled = guest;
     radio.title = guest ? 'Sign in for smart radio' : 'Smart radio';
     radio.innerHTML = `${hdsfdIcon('radio')}<span>${guest ? 'Radio · sign in' : `Smart radio ${musicState.radio ? 'on' : 'off'}`}</span>`;
   }
   const autoplay = document.getElementById('music-autoplay-toggle');
   if (autoplay) {
-    autoplay.classList.toggle('is-on', musicState.autoplay);
-    autoplay.setAttribute('aria-pressed', musicState.autoplay ? 'true' : 'false');
+    setChipPressed(autoplay, musicState.autoplay);
     autoplay.innerHTML = `${hdsfdIcon('play')}<span>Autoplay ${musicState.autoplay ? 'on' : 'off'}</span>`;
   }
   const shuffle = document.getElementById('music-shuffle-btn');
@@ -8292,8 +8305,7 @@ function zenPomoSyncControls() {
   const icon = document.getElementById('zen-pomo-toggle-ico');
   if (label) label.textContent = running ? 'Pause focus' : (paused ? 'Resume focus' : 'Start focus');
   if (icon) icon.innerHTML = hdsfdIcon(running ? 'pause' : 'play');
-  btn.classList.toggle('is-running', running);
-  btn.setAttribute('aria-pressed', running ? 'true' : 'false');
+  setChipPressed(btn, running);
   btn.setAttribute('aria-label', running ? 'Pause focus timer' : (paused ? 'Resume focus timer' : 'Start focus timer'));
   // The permanent Zen bar shows real session progress instead of the old
   // hold-to-exit countdown.
@@ -8944,9 +8956,7 @@ function setTheme(theme) {
   }
 
   document.querySelectorAll('.theme-select-btn').forEach(btn => {
-    const selected = btn.getAttribute('data-theme') === normalized;
-    btn.classList.toggle('is-active', selected);
-    btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    setChipPressed(btn, btn.getAttribute('data-theme') === normalized);
   });
 }
 
