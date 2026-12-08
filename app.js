@@ -3167,7 +3167,7 @@ function initNotePhysicsDrag(noteId, e) {
     }
 
     // Accurate bottom nav tab switch check (matches exact physical button positions)
-    const navBtns = document.querySelectorAll('.nav-btn');
+    const navBtns = document.querySelectorAll('#hdsfd-liquid-nav .hdsfd-tab-switch-btn');
     for (const btn of navBtns) {
       const bRect = btn.getBoundingClientRect();
       if (
@@ -3357,7 +3357,7 @@ function moveLiquidNavLens(suppressMotion) {
   const nav = document.getElementById('hdsfd-liquid-nav');
   const lens = document.getElementById('hdsfd-nav-lens');
   if (!nav || !lens) return;
-  const active = nav.querySelector('.nav-btn.is-active');
+  const active = nav.querySelector('.hdsfd-tab-switch-btn.is-active');
   if (!active) return;
   const navRect = nav.getBoundingClientRect();
   const rect = active.getBoundingClientRect();
@@ -3366,7 +3366,7 @@ function moveLiquidNavLens(suppressMotion) {
   // its padding box, so the border width must come out of the offset.
   const borderLeft = parseFloat(getComputedStyle(nav).borderLeftWidth) || 0;
 
-  const index = Array.prototype.indexOf.call(nav.querySelectorAll('.nav-btn'), active);
+  const index = Array.prototype.indexOf.call(nav.querySelectorAll('.hdsfd-tab-switch-btn'), active);
   const previous = nav.dataset.lensIndex === undefined ? null : Number(nav.dataset.lensIndex);
 
   if (suppressMotion) nav.classList.add('is-lens-init');
@@ -3503,7 +3503,7 @@ function switchTab(tab) {
   const target = document.getElementById(`tab-${tab}`);
   if (target) target.classList.add('active');
 
-  document.querySelectorAll('.nav-btn').forEach(btn => {
+  document.querySelectorAll('#hdsfd-liquid-nav .hdsfd-tab-switch-btn').forEach(btn => {
     const selected = btn.dataset.tab === tab;
     btn.classList.toggle('is-active', selected);
     if (selected) btn.setAttribute('aria-current', 'page');

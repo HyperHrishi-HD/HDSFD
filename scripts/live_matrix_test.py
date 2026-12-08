@@ -259,9 +259,9 @@ def main():
     app_version = re.search(r"app\.js\?v=([0-9.]+)", html)
     ui_version = re.search(r"hdsfd-ui\.js\?v=([0-9.]+)", html)
     sw_version = re.search(r"hdsfd-cache-v([0-9.]+)", sw)
-    check("served page uses app.js v8.1", bool(app_version) and app_version.group(1) == "8.1", app_version.group(0) if app_version else "missing")
+    check("served page uses app.js v8.2", bool(app_version) and app_version.group(1) == "8.2", app_version.group(0) if app_version else "missing")
     check("served page uses hdsfd-ui.js v3", bool(ui_version) and ui_version.group(1) == "3", ui_version.group(0) if ui_version else "missing")
-    check("served service worker uses cache v3.17", bool(sw_version) and sw_version.group(1) == "3.17", sw_version.group(0) if sw_version else "missing")
+    check("served service worker uses cache v3.18", bool(sw_version) and sw_version.group(1) == "3.18", sw_version.group(0) if sw_version else "missing")
     username, token, expires = login()
     check("matrix account", bool(token), username)
     if not token:
