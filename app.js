@@ -520,6 +520,7 @@ function initializeUserSession() {
   initZenOrbitDock();
   initRangeFills();
   initFocusPresetSwitcher();
+  initMusicTabSwitcher();
   initSplitResizer();
   fetchData().then(() => {
     autoSyncGoogleTasksAndCalendar();
@@ -791,13 +792,14 @@ function renderTaskListTabs() {
   const tabsContainer = document.getElementById('gtasks-list-tabs');
   if (!tabsContainer) return;
 
-  let tabsHtml = `<button onclick="filterGTasksByList('all')" class="gtask-tab-btn ${activeGTaskListFilter === 'all' ? 'bg-purple-500/30 text-purple-200 border-purple-500/40 font-black' : 'bg-white/5 text-white/60 border-white/10 hover:bg-white/10'} border px-2.5 py-0.5 rounded-lg text-[10px] font-bold whitespace-nowrap">All Tasks</button>`;
+  const allActive = activeGTaskListFilter === 'all';
+  let tabsHtml = `<button type="button" onclick="filterGTasksByList('all')" class="gtask-tab-btn${allActive ? ' is-active' : ''}" aria-pressed="${allActive}">All Tasks</button>`;
   
   const folders = getAvailableFolders();
 
   folders.forEach(f => {
     const isActive = activeGTaskListFilter.toLowerCase() === f.toLowerCase();
-    tabsHtml += `<button onclick="filterGTasksByList('${f}')" class="gtask-tab-btn ${isActive ? 'bg-purple-500/30 text-purple-200 border-purple-500/40 font-black' : 'bg-white/5 text-white/60 border-white/10 hover:bg-white/10'} border px-2.5 py-0.5 rounded-lg text-[10px] font-bold whitespace-nowrap">${f}</button>`;
+    tabsHtml += `<button type="button" onclick="filterGTasksByList('${f}')" class="gtask-tab-btn${isActive ? ' is-active' : ''}" aria-pressed="${isActive}">${f}</button>`;
   });
   tabsContainer.innerHTML = tabsHtml;
 }
@@ -1825,38 +1827,39 @@ function switchTab2Subview(view) {
   window._tab2LensSettleTimer = setTimeout(() => moveTab2Lens(true), 520);
 }
 
-// The Calendar / Schedule control uses the same lens as the dock and the focus
-// presets. Keeping the lens placement here (rather than in the marketplace
-// switch) means the rail can be reused anywhere a two-state tab switcher fits.
-function moveTab2Lens(suppressMotion) {
-  const bar = document.getElementById('tab2-subtab-switcher');
-  const lens = document.getElementById('tab2-subtab-lens');
+// One lens placement routine for every switcher rail in the app: the dock,
+// the Calendar / Schedule control, the focus presets and the music views. It
+// sizes the lens to the active chip, slides it from the side it came from and
+// squashes it once on arrival. A null active element (a custom timer length)
+// hides the lens.
+function placeSwitcherLens(bar, lens, active, suppressMotion) {
   if (!bar || !lens) return;
-  const active = bar.querySelector('.hdsfd-tab-switch-btn.is-active');
   if (!active) {
     lens.style.opacity = '0';
     return;
   }
-  const buttons = Array.from(bar.querySelectorAll('.hdsfd-tab-switch-btn'));
-  const rect = active.getBoundingClientRect();
   const barRect = bar.getBoundingClientRect();
+  const rect = active.getBoundingClientRect();
   if (!rect.width || !barRect.width) {
     lens.style.opacity = '0';
     return;
   }
+
+  const buttons = Array.from(bar.querySelectorAll('.hdsfd-tab-switch-btn'));
   const index = buttons.indexOf(active);
   const previous = bar.dataset.lensIndex === undefined || bar.dataset.lensIndex === ''
     ? null
     : Number(bar.dataset.lensIndex);
+  // The rail has a hairline border; absolutely positioned children start at
+  // its padding box, so the border width must come out of the offset.
   const borderLeft = parseFloat(getComputedStyle(bar).borderLeftWidth) || 0;
 
-  if (!suppressMotion) {
-    clearTimeout(bar._lensInitTimer);
-    bar.classList.remove('is-lens-init');
-  }
+  clearTimeout(bar._lensInitTimer);
   if (suppressMotion) {
     bar.classList.add('is-lens-init');
     lens.classList.remove('is-morphing');
+  } else {
+    bar.classList.remove('is-lens-init');
   }
   lens.style.opacity = '1';
   lens.style.width = `${rect.width.toFixed(2)}px`;
@@ -1871,32 +1874,55 @@ function moveTab2Lens(suppressMotion) {
   bar.dataset.lensIndex = String(index);
 
   if (suppressMotion) {
-    clearTimeout(bar._lensInitTimer);
+    // A timeout, not requestAnimationFrame: a background tab never paints, and
+    // the lens must still be in place the moment the tab is shown again.
     bar._lensInitTimer = setTimeout(() => bar.classList.remove('is-lens-init'), 80);
   }
 }
 
+// One observer wiring for every switcher rail: viewport, fonts, rail size and
+// tab visibility all re-place the lens with motion suppressed. The rail keeps
+// its own keyboard handling and owns its active state.
+function bindSwitcherLens(bar, lens, move) {
+  if (!bar || !lens || bar.dataset.lensBound === '1') return;
+  bar.dataset.lensBound = '1';
+  lens.addEventListener('animationend', () => lens.classList.remove('is-morphing'));
+
+  const settle = () => move(true);
+  window.addEventListener('resize', settle, { passive: true });
+  window.addEventListener('orientationchange', settle, { passive: true });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', settle, { passive: true });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle).catch(() => {});
+  if (window.ResizeObserver) {
+    try {
+      const observer = new ResizeObserver(settle);
+      observer.observe(bar);
+      bar.querySelectorAll('.hdsfd-tab-switch-btn').forEach(btn => observer.observe(btn));
+    } catch (e) { /* older engines */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) settle(); });
+
+  settle();
+  requestAnimationFrame(settle);
+  setTimeout(settle, 260);
+  setTimeout(settle, 900);
+}
+
+function moveTab2Lens(suppressMotion) {
+  const bar = document.getElementById('tab2-subtab-switcher');
+  const lens = document.getElementById('tab2-subtab-lens');
+  if (!bar || !lens) return;
+  placeSwitcherLens(bar, lens, bar.querySelector('.hdsfd-tab-switch-btn.is-active'), suppressMotion);
+}
+
 function initTab2SwitcherLens() {
   const bar = document.getElementById('tab2-subtab-switcher');
-  if (!bar) return;
-  if (bar.dataset.lensBound !== '1') {
-    bar.dataset.lensBound = '1';
-    const lens = document.getElementById('tab2-subtab-lens');
-    if (lens) lens.addEventListener('animationend', () => lens.classList.remove('is-morphing'));
+  const lens = document.getElementById('tab2-subtab-lens');
+  if (!bar || !lens) return;
+  bindSwitcherLens(bar, lens, moveTab2Lens);
 
-    const settle = () => moveTab2Lens(true);
-    window.addEventListener('resize', settle, { passive: true });
-    window.addEventListener('orientationchange', settle, { passive: true });
-    if (window.visualViewport) window.visualViewport.addEventListener('resize', settle, { passive: true });
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle).catch(() => {});
-    if (window.ResizeObserver) {
-      try {
-        const resizeObserver = new ResizeObserver(settle);
-        resizeObserver.observe(bar);
-        bar.querySelectorAll('.hdsfd-tab-switch-btn').forEach(btn => resizeObserver.observe(btn));
-      } catch (e) { /* older engines */ }
-    }
-
+  if (bar.dataset.keyBound !== '1') {
+    bar.dataset.keyBound = '1';
     // Roving tab focus, matching the WAI-ARIA tab pattern.
     bar.addEventListener('keydown', event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -3350,72 +3376,25 @@ function updatePostItColor(id, newColor) {
 }
 
 // ===== TAB NAVIGATION =====
-// The switcher's glass lens is sized and placed from the active tab. Moving it
-// stretches the lens from the side it left (transform-origin) and the CSS
-// animation squashes it once on arrival, exactly like the switcher model.
+// The dock hands its active tab to the shared switcher lens routine.
 function moveLiquidNavLens(suppressMotion) {
   const nav = document.getElementById('hdsfd-liquid-nav');
   const lens = document.getElementById('hdsfd-nav-lens');
   if (!nav || !lens) return;
-  const active = nav.querySelector('.hdsfd-tab-switch-btn.is-active');
-  if (!active) return;
-  const navRect = nav.getBoundingClientRect();
-  const rect = active.getBoundingClientRect();
-  if (!rect.width) return;
-  // The rail has a hairline border; absolutely positioned children start at
-  // its padding box, so the border width must come out of the offset.
-  const borderLeft = parseFloat(getComputedStyle(nav).borderLeftWidth) || 0;
-
-  const index = Array.prototype.indexOf.call(nav.querySelectorAll('.hdsfd-tab-switch-btn'), active);
-  const previous = nav.dataset.lensIndex === undefined ? null : Number(nav.dataset.lensIndex);
-
-  if (suppressMotion) nav.classList.add('is-lens-init');
-  lens.style.width = `${rect.width.toFixed(2)}px`;
-  lens.style.transform = `translate3d(${(rect.left - navRect.left - borderLeft).toFixed(2)}px, 0, 0)`;
-
-  if (!suppressMotion && previous !== null && previous !== index) {
-    lens.style.transformOrigin = index > previous ? 'left center' : 'right center';
-    lens.classList.remove('is-morphing');
-    void lens.offsetWidth;
-    lens.classList.add('is-morphing');
-  }
-  nav.dataset.lensIndex = String(index);
-
-  if (suppressMotion) {
-    // A timeout, not requestAnimationFrame: a background tab never paints, and
-    // the lens must still be in place the moment the tab is shown again.
-    clearTimeout(nav._lensInitTimer);
-    nav._lensInitTimer = setTimeout(() => nav.classList.remove('is-lens-init'), 80);
-  }
+  placeSwitcherLens(nav, lens, nav.querySelector('.hdsfd-tab-switch-btn.is-active'), suppressMotion);
 }
 
 function initLiquidNav() {
   const nav = document.getElementById('hdsfd-liquid-nav');
   const lens = document.getElementById('hdsfd-nav-lens');
-  if (!nav || !lens || nav.dataset.bound === '1') return;
-  nav.dataset.bound = '1';
-  lens.addEventListener('animationend', () => lens.classList.remove('is-morphing'));
-
-  const settle = () => moveLiquidNavLens(true);
-  window.addEventListener('resize', settle, { passive: true });
-  window.addEventListener('orientationchange', settle, { passive: true });
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', settle, { passive: true });
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle).catch(() => {});
-  // Fonts, scrollbars and breakpoint changes all resize the rail without a
-  // window resize; the observer keeps the lens exactly on the active tab.
-  if (window.ResizeObserver) {
-    try { new ResizeObserver(settle).observe(nav); } catch (e) { /* older engines */ }
-  }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) settle(); });
-
-  settle();
-  requestAnimationFrame(settle);
-  setTimeout(settle, 260);
-  setTimeout(settle, 900);
+  if (!nav || !lens) return;
+  bindSwitcherLens(nav, lens, moveLiquidNavLens);
 }
 
-// The focus presets reuse the bottom bar's lens, including its squash on arrival.
+// The focus presets reuse the switcher lens, including its squash on arrival.
 // The active preset follows pomoDurationSeconds, so a custom time hides the lens.
+// aria-pressed is kept in sync here because the active chip also changes when
+// the slider or a custom value selects a length.
 function moveFocusPresetLens(suppressMotion) {
   const bar = document.getElementById('focus-preset-switcher');
   const lens = document.getElementById('focus-preset-lens');
@@ -3428,70 +3407,18 @@ function moveFocusPresetLens(suppressMotion) {
   buttons.forEach(btn => {
     const matches = Math.abs(Number(btn.dataset.preset) - minutes) < 0.01;
     btn.classList.toggle('is-active', matches);
+    btn.setAttribute('aria-pressed', matches ? 'true' : 'false');
     if (matches) active = btn;
   });
 
-  if (!active) {
-    lens.style.opacity = '0';
-    return;
-  }
-
-  const barRect = bar.getBoundingClientRect();
-  const rect = active.getBoundingClientRect();
-  if (!rect.width || !barRect.width) {
-    lens.style.opacity = '0';
-    return;
-  }
-
-  const index = buttons.indexOf(active);
-  const previous = bar.dataset.lensIndex === undefined || bar.dataset.lensIndex === ''
-    ? null
-    : Number(bar.dataset.lensIndex);
-  const borderLeft = parseFloat(getComputedStyle(bar).borderLeftWidth) || 0;
-
-  if (suppressMotion) {
-    bar.classList.add('is-lens-init');
-    lens.classList.remove('is-morphing');
-  }
-  lens.style.opacity = '1';
-  lens.style.width = `${rect.width.toFixed(2)}px`;
-  lens.style.transform = `translate3d(${(rect.left - barRect.left - borderLeft).toFixed(2)}px, 0, 0)`;
-
-  if (!suppressMotion && previous !== null && previous !== index) {
-    lens.style.transformOrigin = index > previous ? 'left center' : 'right center';
-    lens.classList.remove('is-morphing');
-    void lens.offsetWidth;
-    lens.classList.add('is-morphing');
-  }
-  bar.dataset.lensIndex = String(index);
-
-  if (suppressMotion) {
-    clearTimeout(bar._lensInitTimer);
-    bar._lensInitTimer = setTimeout(() => bar.classList.remove('is-lens-init'), 80);
-  }
+  placeSwitcherLens(bar, lens, active, suppressMotion);
 }
 
 function initFocusPresetSwitcher() {
   const bar = document.getElementById('focus-preset-switcher');
   const lens = document.getElementById('focus-preset-lens');
-  if (!bar || !lens || bar.dataset.bound === '1') return;
-  bar.dataset.bound = '1';
-  lens.addEventListener('animationend', () => lens.classList.remove('is-morphing'));
-
-  const settle = () => moveFocusPresetLens(true);
-  window.addEventListener('resize', settle, { passive: true });
-  window.addEventListener('orientationchange', settle, { passive: true });
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', settle, { passive: true });
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle).catch(() => {});
-  if (window.ResizeObserver) {
-    try { new ResizeObserver(settle).observe(bar); } catch (e) { /* older engines */ }
-  }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) settle(); });
-
-  settle();
-  requestAnimationFrame(settle);
-  setTimeout(settle, 260);
-  setTimeout(settle, 900);
+  if (!bar || !lens) return;
+  bindSwitcherLens(bar, lens, moveFocusPresetLens);
 }
 
 function switchTab(tab) {
@@ -5979,13 +5906,19 @@ function openMusicPlayer(initialQuery) {
   modal.classList.remove('hidden');
   modal.classList.add('flex');
   document.body.classList.add('music-open');
+  const tabBar = document.getElementById('music-tab-switcher');
+  const tabLens = document.getElementById('music-tab-lens');
+  if (tabBar && tabLens) {
+    bindSwitcherLens(tabBar, tabLens, () => placeSwitcherLens(
+      tabBar, tabLens, tabBar.querySelector('.hdsfd-tab-switch-btn.is-active'), true));
+  }
   musicRenderAll();
 
   const input = document.getElementById('music-search-input');
   if (initialQuery && String(initialQuery).trim()) {
     musicSearch(String(initialQuery).trim(), true);
   } else {
-    musicSetView('home');
+    musicSetView('home', { instant: true });
     musicEnsureFeed();
     if (input) setTimeout(() => input.focus(), 80);
   }
@@ -6000,6 +5933,27 @@ function closeMusicPlayer() {
   musicPill.hide();
 }
 
+// Roving keyboard focus for the music view tabs, matching the Calendar rail.
+// The active chip is the only tab stop; arrow keys move focus and activate.
+function initMusicTabSwitcher() {
+  const bar = document.getElementById('music-tab-switcher');
+  if (!bar || bar.dataset.keyBound === '1') return;
+  bar.dataset.keyBound = '1';
+  bar.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const buttons = Array.from(bar.querySelectorAll('.hdsfd-tab-switch-btn'));
+    const current = buttons.indexOf(document.activeElement);
+    if (current < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = event.key === 'Home' ? 0
+      : event.key === 'End' ? buttons.length - 1
+      : (current + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[next].focus();
+    buttons[next].click();
+  });
+}
+
 function musicSetView(view, options) {
   const wanted = ['home', 'results', 'saved', 'queue', 'recent'].includes(view) ? view : 'home';
   musicState.view = wanted;
@@ -6009,10 +5963,22 @@ function musicSetView(view, options) {
   });
   // Search results are a sheet over Home, not a fifth tab.
   const activeTab = wanted === 'results' ? 'home' : wanted;
-  ['home', 'saved', 'queue', 'recent'].forEach(name => {
-    const tab = document.getElementById(`music-tab-${name}`);
-    if (tab) tab.classList.toggle('is-active', name === activeTab);
-  });
+  const tabBar = document.getElementById('music-tab-switcher');
+  if (tabBar) {
+    Array.from(tabBar.querySelectorAll('.hdsfd-tab-switch-btn')).forEach(btn => {
+      const selected = btn.id === `music-tab-${activeTab}`;
+      btn.classList.toggle('is-active', selected);
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      btn.tabIndex = selected ? 0 : -1;
+    });
+    const tabLens = document.getElementById('music-tab-lens');
+    const modal = document.getElementById('music-modal');
+    // Open tabs animate; the first placement after opening snaps so the lens
+    // never slides in from whatever view was left selected.
+    const visible = modal && !modal.classList.contains('hidden');
+    placeSwitcherLens(tabBar, tabLens, tabBar.querySelector('.hdsfd-tab-switch-btn.is-active'),
+      !visible || (options && options.instant === true));
+  }
   const panels = document.getElementById('music-panels');
   if (panels) panels.scrollTop = 0;
   if (wanted === 'home') {
@@ -8978,13 +8944,9 @@ function setTheme(theme) {
   }
 
   document.querySelectorAll('.theme-select-btn').forEach(btn => {
-    if (btn.getAttribute('data-theme') === normalized) {
-      btn.classList.add('bg-purple-500/30', 'border-purple-400');
-      btn.classList.remove('border-white/10');
-    } else {
-      btn.classList.remove('bg-purple-500/30', 'border-purple-400');
-      btn.classList.add('border-white/10');
-    }
+    const selected = btn.getAttribute('data-theme') === normalized;
+    btn.classList.toggle('is-active', selected);
+    btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
   });
 }
 

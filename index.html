@@ -207,21 +207,17 @@
     @media (max-width: 640px) {
       .music-shell { border-radius: 0; border-left: 0; border-right: 0; }
     }
-    .music-tab {
-      font-size: 11px;
-      font-weight: 700;
-      color: rgba(255, 255, 255, 0.45);
-      padding: 6px 12px;
-      border-radius: 999px;
-      transition: all 0.28s cubic-bezier(0.22, 0.61, 0.36, 1);
-      border: 1px solid transparent;
+    /* The music player's view tabs are the shared switcher with the player's
+       rose accent; the full-player surface keeps that accent on purpose. */
+    .hdsfd-tab-switch--music {
+      --lg3-accent-rgb: 244, 63, 94;
+      --switcher-surface: rgba(255, 255, 255, 0.05);
+      --switcher-border: rgba(255, 255, 255, 0.12);
     }
-    .music-tab:hover { color: rgba(255, 255, 255, 0.85); background: rgba(255, 255, 255, 0.05); }
-    .music-tab.is-active {
-      color: #fff;
-      background: rgba(244, 63, 94, 0.18);
-      border-color: rgba(244, 63, 94, 0.35);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    .hdsfd-tab-switch--music .hdsfd-tab-switch-btn { min-height: 36px; padding: 7px 12px; }
+    @media (max-width: 640px), (pointer: coarse) {
+      .hdsfd-tab-switch--music .hdsfd-tab-switch-btn { min-height: 44px; }
+      .music-chip { min-height: 44px; }
     }
     .music-chip {
       font-size: 10px;
@@ -493,7 +489,6 @@
       overflow-x: auto; scrollbar-width: none;
     }
     .music-tabs::-webkit-scrollbar { display: none; }
-    .music-tabs .music-tab { white-space: nowrap; flex-shrink: 0; }
     .music-tabs-spacer { flex: 1 1 auto; min-width: 4px; }
 
     .music-panels {
@@ -828,7 +823,6 @@
       .music-head-badge { width: 32px; height: 32px; border-radius: 12px; }
       .music-search-wrap { padding: 8px 10px 0; }
       .music-tabs { padding: 8px 10px 0; }
-      .music-tabs .music-tab { padding: 6px 10px; font-size: 10px; }
       .music-panels { padding: 4px 6px 6px; }
       .music-feed-head { padding: 0 2px 8px; }
       .music-row { gap: 7px; padding: 6px; border-radius: 14px; }
@@ -853,7 +847,6 @@
     @media (max-width: 380px) {
       .music-card-title { font-size: 10.5px; }
       .music-row-title { font-size: 11px; }
-      .music-tabs .music-tab { padding: 6px 8px; }
       .music-now { padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
       .music-now-row { gap: 6px; }
       .music-progress-row { padding-top: 6px; }
@@ -1988,7 +1981,7 @@
        drew a square while every card around it was rounded. */
     .glass-panel { border-radius: 24px; }
     #notes-workspace-panel,
-    #tab-focus .reskin-panel.glass-card,
+    #tab-focus .hdsfd-focus-panel.glass-card,
     #tab-settings > .glass-card { border-radius: 24px; }
 
     /* Short laptop windows: compact calendar cells keep the final week visible
@@ -2062,6 +2055,41 @@
     /* Strips that are meant to scroll without a visible bar */
     .no-scrollbar { scrollbar-width: none; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
+
+    /* Task list filters: semantic chips tinted by the current theme accent,
+       never a hard-coded purple. */
+    .gtask-tab-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 32px;
+      padding: 4px 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.045);
+      color: rgba(255, 255, 255, 0.62);
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+      transition: color 0.24s ease, background-color 0.24s ease, border-color 0.24s ease;
+    }
+    .gtask-tab-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.09); }
+    .gtask-tab-btn.is-active {
+      color: #fff;
+      background: rgba(var(--lg3-accent-rgb), 0.22);
+      border-color: rgba(var(--lg3-accent-rgb), 0.55);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+    .gtask-tab-btn:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.75); outline-offset: 2px; }
+    @media (forced-colors: active) {
+      .gtask-tab-btn { background: Canvas; border-color: CanvasText; color: ButtonText; }
+      .gtask-tab-btn.is-active {
+        background: Highlight;
+        border-color: CanvasText;
+        color: HighlightText;
+        forced-color-adjust: none;
+      }
+    }
 
     /* Task filters: sideways momentum scrolling with snapping */
     #gtasks-list-tabs {
@@ -2254,19 +2282,15 @@
     }
 
     /* =====================================================================
-       v3 GLASSY DASHBOARD RESKIN
-       Styling only. Existing IDs, classes and JS hooks are preserved.
+       FOCUS / SETTINGS SURFACE LAYER
+       Styling only. Existing IDs and JS hooks are preserved.
        ===================================================================== */
     :root {
-      --reskin-accent: #7c3aed;
-      --reskin-accent-soft: #a78bfa;
-      --reskin-text: rgba(255, 255, 255, 0.92);
-      --reskin-text-soft: rgba(255, 255, 255, 0.62);
-      --reskin-text-muted: rgba(255, 255, 255, 0.45);
-      --reskin-line: rgba(255, 255, 255, 0.07);
-      --reskin-line-strong: rgba(255, 255, 255, 0.12);
-      --reskin-row-hover: rgba(255, 255, 255, 0.045);
-      --reskin-shadow: 0 24px 48px -16px rgba(2, 6, 23, 0.45), 0 4px 12px -4px rgba(2, 6, 23, 0.30);
+      --hdsfd-accent: #7c3aed;
+      --hdsfd-accent-soft: #a78bfa;
+      --hdsfd-text-soft: rgba(255, 255, 255, 0.62);
+      --hdsfd-line: rgba(255, 255, 255, 0.07);
+      --hdsfd-line-strong: rgba(255, 255, 255, 0.12);
     }
 
     /* Soft light without a per-frame blur filter behind the glass panels. */
@@ -2309,13 +2333,13 @@
     #dashboard .glass-card h3,
     #dashboard .glass-panel h3,
     #tab-settings .glass h3,
-    #tab-settings .reskin-label,
-    .reskin-label {
+    #tab-settings .hdsfd-label,
+    .hdsfd-label {
       font-size: 12px !important;
       font-weight: 600 !important;
       letter-spacing: 0.09em !important;
       text-transform: uppercase !important;
-      color: var(--reskin-text-soft) !important;
+      color: var(--hdsfd-text-soft) !important;
     }
 
     /* Settings stacks many small glass rows inside one glass card. The outer
@@ -2331,10 +2355,11 @@
       #tab-focus .grid { gap: 16px; }
     }
 
-    /* Timer hero: keep the existing slider/stepper mechanics, just reskin. */
-    #tab-focus .glass-card:has(.reskin-hero) { border-radius: 24px !important; }
-    #tab-focus .reskin-hero { border-radius: 24px !important; padding: 24px !important; }
-    @media (max-width: 640px) { #tab-focus .reskin-hero { padding: 18px !important; } }
+    /* Timer hero: keep the existing slider/stepper mechanics; only the
+       surface styling changes. */
+    #tab-focus .glass-card:has(.hdsfd-focus-hero) { border-radius: 24px !important; }
+    #tab-focus .hdsfd-focus-hero { border-radius: 24px !important; padding: 24px !important; }
+    @media (max-width: 640px) { #tab-focus .hdsfd-focus-hero { padding: 18px !important; } }
     /* Short laptops: give height back to the timer column so the Zen button
        stays clear of the floating dock. The card's padding is pinned by the
        rules above, so the ring is what shrinks. */
@@ -2351,7 +2376,7 @@
       font-variant-numeric: tabular-nums;
       letter-spacing: -0.045em;
     }
-    #pomo-ring { stroke: var(--reskin-accent-soft); }
+    #pomo-ring { stroke: var(--hdsfd-accent-soft); }
     #pomo-start-btn,
     #pomo-pause-btn {
       border-radius: 999px;
@@ -2369,62 +2394,37 @@
       min-height: 44px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.06);
-      border: 1px solid var(--reskin-line-strong);
+      border: 1px solid var(--hdsfd-line-strong);
     }
-    #tab-focus .reskin-presets {
-      position: relative;
-      isolation: isolate;
+    /* The timer presets are the same switcher rail at text-chip scale: the
+       rail, lens, active state, focus ring and forced-colors treatment all
+       come from .hdsfd-tab-switch; only the track width and chip metrics are
+       specific here. */
+    .hdsfd-tab-switch--presets {
       display: flex;
-      flex-wrap: nowrap;
-      justify-content: flex-start;
-      gap: 2px;
       width: 100%;
       max-width: 340px;
       margin-top: 14px;
-      padding: 4px;
       overflow-x: auto;
       scrollbar-width: none;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.06);
     }
-    #tab-focus .reskin-presets::-webkit-scrollbar { display: none; }
-    #tab-focus .reskin-presets button {
+    .hdsfd-tab-switch--presets::-webkit-scrollbar { display: none; }
+    .hdsfd-tab-switch--presets .hdsfd-tab-switch-btn {
       flex: 1 0 auto;
       min-height: 44px;
       padding: 7px 10px;
-      border: 0;
-      border-radius: 999px;
-      background: transparent;
-      color: rgba(255, 255, 255, 0.58);
       font-size: 11px;
       font-weight: 600;
     }
-    #tab-focus .reskin-presets button { position: relative; z-index: 1; }
-    #tab-focus .reskin-presets button:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
-    /* Same liquid glass lens as the bottom tab bar, reused for the preset row. */
-    #tab-focus #focus-preset-lens {
-      top: 4px;
-      height: calc(100% - 8px);
-      opacity: 0;
-      transition: transform 0.46s cubic-bezier(0.32, 1.28, 0.5, 1), width 0.46s cubic-bezier(0.32, 1.28, 0.5, 1), opacity 0.2s ease;
-    }
-    #tab-focus .reskin-presets.is-lens-init #focus-preset-lens { transition: none; }
-    #tab-focus .reskin-presets button.is-active,
-    #tab-focus .reskin-presets button.is-active:hover {
-      background: transparent !important;
-      box-shadow: none !important;
-      color: #fff;
-    }
     #tab-focus #custom-pomo-input,
-    #tab-focus #pomo-slider { accent-color: var(--reskin-accent-soft); }
+    #tab-focus #pomo-slider { accent-color: var(--hdsfd-accent-soft); }
 
-    /* --- Liquid-glass switcher: the one segmented control in the app ------- */
-    /* Calendar/Schedule and the bottom dock are one component: a glass rail
-       with a lens under the selected item (the focus presets reuse only the
-       lens). The rail tint is a variable so the dock, which floats over the
-       page instead of inside a panel, can sit deeper without becoming a
-       second style. */
+    /* --- Liquid-glass switcher: the one segmented control component ------- */
+    /* Calendar/Schedule, the bottom dock, the focus presets and the music
+       player are the same component: a glass rail with a lens under the
+       selected item. The rail tint is a variable so the dock, which floats
+       over the page instead of inside a panel, can sit deeper without
+       becoming a second style. */
     .hdsfd-tab-switch {
       position: relative;
       isolation: isolate;
@@ -2441,12 +2441,13 @@
         inset 0 -1px 0 rgba(0, 0, 0, 0.28),
         0 10px 22px -20px rgba(0, 0, 0, 0.9));
     }
-    /* One lens material for the dock, the Calendar/Schedule switcher and the
-       focus presets. */
-    .nav-lens {
+        /* One lens material and motion for the dock, the Calendar/Schedule
+       switcher and the focus presets. */
+    .hdsfd-tab-switch-lens {
       position: absolute; top: 4px; bottom: 4px; left: 0;
       width: 0; height: auto;
       border-radius: 999px; z-index: 0; pointer-events: none;
+      opacity: 0;
       transform: translate3d(0, 0, 0);
       background:
         radial-gradient(125% 155% at 24% -10%, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0) 58%),
@@ -2459,20 +2460,19 @@
         0 6px 16px -8px rgba(0, 0, 0, 0.55);
       transition:
         transform 0.46s cubic-bezier(0.32, 1.28, 0.5, 1),
-        width 0.46s cubic-bezier(0.32, 1.28, 0.5, 1);
-      will-change: transform, width;
-    }
-    .hdsfd-tab-switch-lens {
-      top: 4px;
-      height: calc(100% - 8px);
-      width: 0;
-      opacity: 0;
-      transition:
-        transform 0.46s cubic-bezier(0.32, 1.28, 0.5, 1),
         width 0.46s cubic-bezier(0.32, 1.28, 0.5, 1),
         opacity 0.18s ease;
+      will-change: transform, width;
     }
     .hdsfd-tab-switch.is-lens-init .hdsfd-tab-switch-lens { transition: none; }
+    /* The lens settles with the switcher's elastic squash after each tab. */
+    .hdsfd-tab-switch-lens.is-morphing { animation: hdsfdSwitcherLensMorph 0.44s ease; }
+    @keyframes hdsfdSwitcherLensMorph {
+      0% { scale: 1 1; }
+      50% { scale: 1.13 0.965; }
+      100% { scale: 1 1; }
+    }
+
     .hdsfd-tab-switch-btn {
       position: relative;
       z-index: 1;
@@ -2521,7 +2521,9 @@
       }
     }
     @media (forced-colors: active) {
-      .hdsfd-tab-switch { border-color: CanvasText; }
+      /* One High Contrast treatment for every rail: the platform palette, no
+         glass, and the active chip in the highlight colour. */
+      .hdsfd-tab-switch { background: Canvas !important; border-color: CanvasText; box-shadow: none !important; }
       .hdsfd-tab-switch-lens { display: none; }
       .hdsfd-tab-switch-btn { color: ButtonText; }
       .hdsfd-tab-switch-btn.is-active {
@@ -2569,12 +2571,12 @@
     .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn:hover { color: rgba(255, 255, 255, 0.88); }
     .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn.is-active,
     .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn.is-active:hover { color: #fff; }
-    .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn .nav-ico {
+    .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn .hdsfd-icon {
       width: 16px; height: 16px; flex-shrink: 0;
       transition: transform 0.4s cubic-bezier(0.32, 1.4, 0.5, 1), filter 0.3s ease;
     }
-    .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn.is-active .nav-ico { transform: scale(1.08); filter: drop-shadow(0 1px 4px rgba(255, 255, 255, 0.35)); }
-    .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn:active .nav-ico { transform: scale(0.9); }
+    .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn.is-active .hdsfd-icon { transform: scale(1.08); filter: drop-shadow(0 1px 4px rgba(255, 255, 255, 0.35)); }
+    .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn:active .hdsfd-icon { transform: scale(0.9); }
     /* Daylight inverts the whole page, so a see-through rail ghosted the card
        text under the light pill. The day rail stays solid; the lens and the
        edge light still give it depth. */
@@ -2584,34 +2586,18 @@
     @media (min-width: 1024px) and (max-height: 780px) {
       nav.fixed.bottom-5 { bottom: max(0.25rem, env(safe-area-inset-bottom, 0px)); }
       .hdsfd-tab-switch--dock { padding: 2px; }
-      .hdsfd-tab-switch--dock .nav-lens { top: 2px; bottom: 2px; }
+      .hdsfd-tab-switch--dock .hdsfd-tab-switch-lens { top: 2px; bottom: 2px; }
       .hdsfd-tab-switch--dock .hdsfd-tab-switch-btn { padding-block: 6px; }
     }
     @media (max-width: 768px) {
       nav.fixed.bottom-5 { bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); }
       #dashboard main { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
     }
-    /* The lens settles with the switcher's elastic squash after each tab. */
-    .hdsfd-tab-switch--dock.is-lens-init .nav-lens { transition: none; }
-    .nav-lens.is-morphing { animation: navLensMorph 0.44s ease; }
-    @keyframes navLensMorph {
-      0% { scale: 1 1; }
-      50% { scale: 1.13 0.965; }
-      100% { scale: 1 1; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .nav-lens, .nav-lens.is-morphing { transition: none !important; animation: none !important; }
-    }
-    @media (forced-colors: active) {
-      .hdsfd-tab-switch--dock { background: Canvas !important; border-color: CanvasText; box-shadow: none !important; }
-      .hdsfd-tab-switch--dock .nav-lens { display: none; }
-    }
-
     /* Shared row language for tasks and schedule. */
     #dashboard .task-card {
       padding: 10px 8px !important;
       border: 0 !important;
-      border-bottom: 1px solid var(--reskin-line) !important;
+      border-bottom: 1px solid var(--hdsfd-line) !important;
       border-radius: 12px !important;
     }
     .hdsfd-task-check-hit {
@@ -2682,8 +2668,8 @@
     }
 
     /* Stats: four equal metric cards with tabular numbers. */
-    #tab-settings .reskin-metrics { gap: 12px; align-items: stretch; }
-    #tab-settings .reskin-metric {
+    #tab-settings .hdsfd-metrics { gap: 12px; align-items: stretch; }
+    #tab-settings .hdsfd-metric {
       display: flex;
       flex-direction: column;
       align-items: flex-start;
@@ -2691,50 +2677,50 @@
       gap: 8px;
       min-height: 92px;
       padding: 14px !important;
-      border: 1px solid var(--reskin-line-strong) !important;
+      border: 1px solid var(--hdsfd-line-strong) !important;
       border-radius: 12px !important;
       background: rgba(255, 255, 255, 0.055) !important;
       text-align: left !important;
     }
-    #tab-settings .reskin-metric > span:first-child {
-      color: var(--reskin-text-soft) !important;
+    #tab-settings .hdsfd-metric > span:first-child {
+      color: var(--hdsfd-text-soft) !important;
       font-size: 10px !important;
       font-weight: 600 !important;
       letter-spacing: 0.09em;
     }
-    #tab-settings .reskin-metric > span:not(:first-child) {
+    #tab-settings .hdsfd-metric > span:not(:first-child) {
       font-size: 30px !important;
       font-weight: 700 !important;
       line-height: 1.05;
       font-variant-numeric: tabular-nums;
       letter-spacing: -0.03em;
     }
-    #tab-settings .reskin-growth {
+    #tab-settings .hdsfd-growth {
       padding: 14px !important;
-      border: 1px solid var(--reskin-line-strong) !important;
+      border: 1px solid var(--hdsfd-line-strong) !important;
       border-radius: 12px !important;
       background: rgba(255, 255, 255, 0.045) !important;
     }
-    #tab-settings .reskin-growth > div:last-child {
+    #tab-settings .hdsfd-growth > div:last-child {
       height: 10px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.08);
     }
     #stat-tree-progress-bar {
-      background: linear-gradient(90deg, var(--reskin-accent), var(--reskin-accent-soft)) !important;
+      background: linear-gradient(90deg, var(--hdsfd-accent), var(--hdsfd-accent-soft)) !important;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
     }
 
     /* Shop cards: plain inner glass at 16px, accent ring on the theme key. */
-    #tab-settings .reskin-shop-card {
+    #tab-settings .hdsfd-shop-card {
       border-radius: 16px !important;
-      border-color: var(--reskin-line-strong) !important;
+      border-color: var(--hdsfd-line-strong) !important;
       background: rgba(255, 255, 255, 0.045) !important;
       box-shadow: none !important;
       padding: 14px !important;
     }
-    #tab-settings .reskin-shop-card:hover { border-color: rgba(167, 139, 250, 0.45) !important; }
-    #tab-settings .reskin-accent-ring { box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.5), 0 0 28px -12px rgba(124, 58, 237, 0.8) !important; }
+    #tab-settings .hdsfd-shop-card:hover { border-color: rgba(167, 139, 250, 0.45) !important; }
+    #tab-settings .hdsfd-accent-ring { box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.5), 0 0 28px -12px rgba(124, 58, 237, 0.8) !important; }
 
     /* Status pills and circular player controls. */
     #global-sync-badge,
@@ -2786,9 +2772,8 @@
     #quote-custom-input { font-size: 16px; }
 
     @media (max-width: 640px) {
-      #tab-focus .reskin-presets { max-width: 100%; }
-      #tab-settings .reskin-metric { min-height: 86px; padding: 12px !important; }
-      #tab-settings .reskin-metric > span:not(:first-child) { font-size: 24px !important; }
+      #tab-settings .hdsfd-metric { min-height: 86px; padding: 12px !important; }
+      #tab-settings .hdsfd-metric > span:not(:first-child) { font-size: 24px !important; }
       #dashboard .task-card, #schedule-cards-list > .glass { padding-left: 6px !important; padding-right: 6px !important; }
 
       /* Phones: keep every touch control comfortably tappable without moving
@@ -3159,7 +3144,7 @@
     .lg3-css-fallback .lg3-webgl.music-shell { background-color: rgba(var(--lg3-surface-rgb), 0.94) !important; }
     .lg3-css-fallback #lg3-main-canvas { display: none !important; }
     .lg3-low .lg3-surface,
-    .lg3-low .nav-lens,
+    .lg3-low .hdsfd-tab-switch-lens,
     .lg3-low .hdsfd-tab-switch--dock,
     .lg3-low .lg3-control,
     .lg3-low .tab-content.active { transition: none !important; animation: none !important; }
@@ -3356,6 +3341,23 @@
     .lg3-surface button:active,
     .hdsfd-deck-btn:active,
     .theme-select-btn:active { transform: scale(0.955); }
+    .theme-select-btn.is-active {
+      border-color: rgba(var(--lg3-accent-rgb), 0.62);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.22),
+        0 0 0 1px rgba(var(--lg3-accent-rgb), 0.32),
+        0 10px 24px -18px rgba(var(--lg3-accent-rgb), 0.9);
+    }
+    @media (forced-colors: active) {
+      /* The accent border is erased by forced colors; the selected theme needs
+         a platform outline to stay distinguishable. */
+      .theme-select-btn.is-active {
+        border-color: Highlight;
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
+        forced-color-adjust: none;
+      }
+    }
     .hdsfd-toast {
       background:
         linear-gradient(150deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.035) 44%, rgba(255, 255, 255, 0.08)),
@@ -3915,7 +3917,7 @@
             
             <!-- Left: Soundscape (Rain & Brown Noise always visible, YouTube expandable with Next/Prev and 10 history) -->
             <div id="focus-soundscape-panel" class="lg:col-span-4 order-3 lg:order-1 flex flex-col gap-4">
-              <div class="glass-card reskin-panel p-4 space-y-3.5 text-left h-full flex flex-col justify-between">
+              <div class="glass-card hdsfd-focus-panel p-4 space-y-3.5 text-left h-full flex flex-col justify-between">
                 <div class="space-y-3">
                   <!-- Header -->
                   <div class="flex items-center justify-between border-b border-white/10 pb-2">
@@ -3998,7 +4000,7 @@
 
             <!-- Center: Session Focus (Dynamic 120m Slider & Decimal Custom Stepper) -->
             <div id="focus-timer-panel" class="lg:col-span-5 order-1 lg:order-2 flex flex-col gap-4">
-              <div class="glass-card reskin-hero p-5 w-full h-full flex flex-col items-center justify-center min-h-[380px] text-center">
+              <div class="glass-card hdsfd-focus-hero p-5 w-full h-full flex flex-col items-center justify-center min-h-[380px] text-center">
                 
                 <!-- Radial Timer Ring (With Sunlight Essence Glowing Aura) -->
                 <div id="timer-ring-container" class="relative w-48 h-48 flex items-center justify-center my-1 rounded-full transition-all duration-700">
@@ -4021,13 +4023,13 @@
                 </div>
 
                 <!-- Preset Time Chips -->
-                <div id="focus-preset-switcher" class="reskin-presets">
-                  <span id="focus-preset-lens" class="nav-lens" aria-hidden="true"></span>
-                  <button type="button" data-preset="15" onclick="setPomoPreset(15)" class="px-2 py-1 rounded-lg text-[10px] font-bold bg-white/5 border border-white/10 hover:bg-white/15 text-white/80">15m</button>
-                  <button type="button" data-preset="25" onclick="setPomoPreset(25)" class="is-active px-2 py-1 rounded-lg text-[10px] font-bold bg-white/5 border border-white/10 hover:bg-white/15 text-white/80">25m</button>
-                  <button type="button" data-preset="45" onclick="setPomoPreset(45)" class="px-2 py-1 rounded-lg text-[10px] font-bold bg-white/5 border border-white/10 hover:bg-white/15 text-white/80">45m</button>
-                  <button type="button" data-preset="60" onclick="setPomoPreset(60)" class="px-2 py-1 rounded-lg text-[10px] font-bold bg-white/5 border border-white/10 hover:bg-white/15 text-white/80">60m</button>
-                  <button type="button" data-preset="90" onclick="setPomoPreset(90)" class="px-2 py-1 rounded-lg text-[10px] font-bold bg-white/5 border border-white/10 hover:bg-white/15 text-white/80">90m</button>
+                <div id="focus-preset-switcher" class="hdsfd-tab-switch hdsfd-tab-switch--presets" role="group" aria-label="Timer length presets">
+                  <span id="focus-preset-lens" class="hdsfd-tab-switch-lens" aria-hidden="true"></span>
+                  <button type="button" data-preset="15" onclick="setPomoPreset(15)" class="hdsfd-tab-switch-btn" aria-pressed="false">15m</button>
+                  <button type="button" data-preset="25" onclick="setPomoPreset(25)" class="hdsfd-tab-switch-btn is-active" aria-pressed="true">25m</button>
+                  <button type="button" data-preset="45" onclick="setPomoPreset(45)" class="hdsfd-tab-switch-btn" aria-pressed="false">45m</button>
+                  <button type="button" data-preset="60" onclick="setPomoPreset(60)" class="hdsfd-tab-switch-btn" aria-pressed="false">60m</button>
+                  <button type="button" data-preset="90" onclick="setPomoPreset(90)" class="hdsfd-tab-switch-btn" aria-pressed="false">90m</button>
                 </div>
 
                 <!-- Dynamic Slider (0-50% = 5-90m, 50-100% = 90-120m) -->
@@ -4056,7 +4058,7 @@
             <!-- Right: Live Schedule Notifications & Starred Tasks -->
             <div id="focus-schedule-panel" class="lg:col-span-3 order-2 lg:order-3 flex flex-col gap-3">
               <!-- Live Schedule & Notifications Status Card -->
-              <div class="glass-card reskin-panel p-3.5 text-left space-y-2.5">
+              <div class="glass-card hdsfd-focus-panel p-3.5 text-left space-y-2.5">
                 <div class="border-b border-white/10 pb-1.5 flex justify-between items-center">
                   <div class="flex items-center gap-1.5">
                     <span class="relative flex h-2 w-2">
@@ -4089,7 +4091,7 @@
               </div>
 
               <!-- Starred Tasks Box (Grouped by list subsections, + button to Tasks tab) -->
-              <div class="glass-card reskin-panel p-3.5 text-left flex-1 flex flex-col justify-between min-h-[240px]">
+              <div class="glass-card hdsfd-focus-panel p-3.5 text-left flex-1 flex flex-col justify-between min-h-[240px]">
                 <div class="flex-1 flex flex-col overflow-hidden">
                   <div class="flex justify-between items-center border-b border-white/10 pb-1.5 mb-2">
                     <div class="flex items-center gap-1.5">
@@ -4124,7 +4126,7 @@
               <div class="bg-white/[0.04] px-2.5 sm:px-4 py-2 border-b border-white/10 flex justify-between items-center text-xs font-bold gap-1.5 flex-wrap">
                 <div class="flex items-center gap-1.5">
                   <div id="tab2-subtab-switcher" class="hdsfd-tab-switch" role="tablist" aria-label="Calendar or Schedule">
-                    <span id="tab2-subtab-lens" class="nav-lens hdsfd-tab-switch-lens" aria-hidden="true"></span>
+                    <span id="tab2-subtab-lens" class="hdsfd-tab-switch-lens" aria-hidden="true"></span>
                     <button id="tab2-subtab-cal-btn" type="button" role="tab" aria-selected="true" aria-controls="native-dark-calendar-view" onclick="switchTab2Subview('calendar')" class="hdsfd-tab-switch-btn is-active">
                       <svg class="hdsfd-icon" aria-hidden="true"><use href="#i-calendar"></use></svg><span>Calendar</span>
                     </button>
@@ -4245,9 +4247,7 @@
               </div>
 
               <!-- List filter tabs -->
-              <div id="gtasks-list-tabs" class="flex items-center gap-1.5 overflow-x-auto pb-1 text-left scrollbar-none">
-                <button onclick="filterGTasksByList('all')" class="gtask-tab-btn active bg-purple-500/30 text-purple-200 border border-purple-500/40 px-2.5 py-0.5 rounded-lg text-[10px] font-bold whitespace-nowrap">All Tasks</button>
-              </div>
+              <div id="gtasks-list-tabs" class="flex items-center gap-1.5 overflow-x-auto pb-1 text-left scrollbar-none" role="group" aria-label="Filter tasks by list"></div>
 
               <!-- Composer: title row, note row, one calm options row -->
               <div class="task-composer space-y-2 text-left">
@@ -4463,30 +4463,30 @@
             <!-- Stats Overview Card (With Digital Sanctuary Tree Level & Lifetime XP) -->
             <div class="glass p-4 rounded-2xl border border-white/10 space-y-3">
               <div class="flex justify-between items-center border-b border-white/10 pb-1.5">
-                <span class="reskin-label text-xs font-bold text-white/80 uppercase tracking-wider"><svg class="hdsfd-icon"><use href="#i-chart-column"></use></svg> Your Study & Growth Stats</span>
+                <span class="hdsfd-label text-xs font-bold text-white/80 uppercase tracking-wider"><svg class="hdsfd-icon"><use href="#i-chart-column"></use></svg> Your Study & Growth Stats</span>
                 <span id="stat-tree-multiplier-badge" class="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold">1.0x Growth</span>
               </div>
-              <div class="reskin-metrics grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-                <div class="reskin-metric bg-black/25 p-2.5 rounded-xl border border-white/10 text-center">
+              <div class="hdsfd-metrics grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                <div class="hdsfd-metric bg-black/25 p-2.5 rounded-xl border border-white/10 text-center">
                   <span class="text-[9px] text-white/50 uppercase font-bold block">Focus Time</span>
                   <span id="stat-focus-time" class="text-sm font-black text-purple-300">0 mins</span>
                 </div>
-                <div class="reskin-metric bg-black/25 p-2.5 rounded-xl border border-white/10 text-center">
+                <div class="hdsfd-metric bg-black/25 p-2.5 rounded-xl border border-white/10 text-center">
                   <span class="text-[9px] text-white/50 uppercase font-bold block">Tasks Done</span>
                   <span id="stat-tasks-done" class="text-sm font-black text-emerald-300">0 done</span>
                 </div>
-                <div class="reskin-metric bg-black/25 p-2.5 rounded-xl border border-white/10 text-center">
+                <div class="hdsfd-metric bg-black/25 p-2.5 rounded-xl border border-white/10 text-center">
                   <span class="text-[9px] text-white/50 uppercase font-bold block">Streak</span>
                   <span id="stat-streak" class="text-sm font-black text-amber-300">1 Day</span>
                 </div>
-                <div class="reskin-metric bg-black/25 p-2.5 rounded-xl border border-white/10 text-center">
+                <div class="hdsfd-metric bg-black/25 p-2.5 rounded-xl border border-white/10 text-center">
                   <span class="text-[9px] text-white/50 uppercase font-bold block">Current Coins</span>
                   <span id="stat-coins" class="text-sm font-black text-amber-400"><svg class="hdsfd-icon"><use href="#i-coins"></use></svg> 0</span>
                 </div>
               </div>
 
               <!-- Sanctuary Tree Growth Status Banner -->
-              <div class="reskin-growth bg-black/30 p-3 rounded-xl border border-white/10 space-y-2">
+              <div class="hdsfd-growth bg-black/30 p-3 rounded-xl border border-white/10 space-y-2">
                 <div class="flex items-center justify-between text-xs">
                   <div class="flex items-center gap-2">
                     <span id="stat-tree-icon" class="text-lg"><svg class="hdsfd-icon"><use href="#i-sprout"></use></svg></span>
@@ -4513,7 +4513,7 @@
               <div class="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
                 
                 <!-- 1. Fertile Spring Dew (Tiered Multiplier +10% per tier) -->
-                <div class="glass reskin-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-emerald-400/50 transition-all">
+                <div class="glass hdsfd-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-emerald-400/50 transition-all">
                   <div>
                     <div class="flex items-center justify-between">
                       <span class="text-xs font-bold text-emerald-300"><svg class="hdsfd-icon"><use href="#i-droplet"></use></svg> Fertile Spring Dew</span>
@@ -4525,7 +4525,7 @@
                 </div>
 
                 <!-- 2. Sunlight Essence (2x Focus / Zen 1 Session) -->
-                <div class="glass reskin-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-amber-400/50 transition-all">
+                <div class="glass hdsfd-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-amber-400/50 transition-all">
                   <div>
                     <span class="text-xs font-bold text-amber-300"><svg class="hdsfd-icon"><use href="#i-zap"></use></svg> Sunlight Essence</span>
                     <p class="text-[10px] text-white/50 mt-0.5">2x Coins on Pomodoro & Zen (1 Session)</p>
@@ -4534,7 +4534,7 @@
                 </div>
 
                 <!-- 3. Glowing Vines (Tiered 1.5x Growth - 1 Day) -->
-                <div class="glass reskin-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-teal-400/50 transition-all">
+                <div class="glass hdsfd-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-teal-400/50 transition-all">
                   <div>
                     <div class="flex items-center justify-between">
                       <span class="text-xs font-bold text-teal-300"><svg class="hdsfd-icon"><use href="#i-leaf"></use></svg> Glowing Vines</span>
@@ -4546,7 +4546,7 @@
                 </div>
 
                 <!-- 4. Blossom Petals (1.5x Coins + 10 🪙/hr passive - 1 Day) -->
-                <div class="glass reskin-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-rose-400/50 transition-all">
+                <div class="glass hdsfd-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-rose-400/50 transition-all">
                   <div>
                     <span class="text-xs font-bold text-rose-300"><svg class="hdsfd-icon"><use href="#i-flower-2"></use></svg> Blossom Petals</span>
                     <p class="text-[10px] text-white/50 mt-0.5">Drifting petals (x1.5 Coins + 10<svg class="hdsfd-icon"><use href="#i-coins"></use></svg>/hr - 1 Day)</p>
@@ -4555,7 +4555,7 @@
                 </div>
 
                 <!-- 5. Starlight Aura (2x Coins & 2x Growth - 1 Week) -->
-                <div class="glass reskin-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-yellow-300/50 transition-all">
+                <div class="glass hdsfd-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-yellow-300/50 transition-all">
                   <div>
                     <span class="text-xs font-bold text-yellow-300"><svg class="hdsfd-icon"><use href="#i-star"></use></svg> Starlight Aura</span>
                     <p class="text-[10px] text-white/50 mt-0.5">Radiant tree halo (2x Coins & Growth - 1 Week)</p>
@@ -4564,7 +4564,7 @@
                 </div>
 
                 <!-- 6. Streak Shield (2 Days Protection) -->
-                <div class="glass reskin-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-cyan-400/50 transition-all">
+                <div class="glass hdsfd-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-cyan-400/50 transition-all">
                   <div>
                     <span class="text-xs font-bold text-cyan-300"><svg class="hdsfd-icon"><use href="#i-snowflake"></use></svg> Streak Shield</span>
                     <p class="text-[10px] text-white/50 mt-0.5">Protects streak & tree vitality (2 Days)</p>
@@ -4573,7 +4573,7 @@
                 </div>
 
                 <!-- 7. Cosmic Theme Key (Sign in to unlock all + 200 🪙) -->
-                <div class="glass reskin-shop-card reskin-accent-ring p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-purple-400/50 transition-all">
+                <div class="glass hdsfd-shop-card hdsfd-accent-ring p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-purple-400/50 transition-all">
                   <div>
                     <span class="text-xs font-bold text-purple-300"><svg class="hdsfd-icon"><use href="#i-palette"></use></svg> Cosmic Theme Key</span>
                     <p class="text-[10px] text-white/50 mt-0.5">Unlock all premium fluid themes</p>
@@ -4582,7 +4582,7 @@
                 </div>
 
                 <!-- 8. Zen Master Crown (YouTube Sub + 1000 🪙) -->
-                <div class="glass reskin-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-amber-300/50 transition-all">
+                <div class="glass hdsfd-shop-card p-3 rounded-xl border border-white/10 flex flex-col justify-between hover:border-amber-300/50 transition-all">
                   <div>
                     <span class="text-xs font-bold text-amber-200"><svg class="hdsfd-icon"><use href="#i-crown"></use></svg> Zen Master Crown</span>
                     <p class="text-[10px] text-white/50 mt-0.5">Royal crown badge (+1000 coins)</p>
@@ -4595,7 +4595,7 @@
             <!-- Fluid Gradient Themes -->
             <div class="glass p-4 rounded-2xl border border-white/10 space-y-2.5">
               <div class="flex items-center justify-between">
-                <label class="reskin-label text-xs font-bold text-white/80 uppercase tracking-wider block">Fluid Gradient Themes</label>
+                <label class="hdsfd-label text-xs font-bold text-white/80 uppercase tracking-wider block">Fluid Gradient Themes</label>
                 <span id="current-theme-badge" class="text-[10px] bg-purple-500/20 text-purple-300 border border-purple-500/30 px-2 py-0.5 rounded-full font-bold">Midnight</span>
               </div>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
@@ -4642,7 +4642,7 @@
             <div class="glass p-4 rounded-2xl border border-white/10 space-y-3">
               <div class="flex items-center justify-between">
                 <div>
-                  <span class="reskin-label text-xs font-bold text-white">Google Drive Backup</span>
+                  <span class="hdsfd-label text-xs font-bold text-white">Google Drive Backup</span>
                   <p class="text-[10px] text-white/50"><svg class="hdsfd-icon"><use href="#i-folder"></use></svg> Target Folder: <b>HDSFD Backup</b></p>
                 </div>
                 <span id="settings-gdrive-badge" class="text-[9px] bg-amber-500/20 text-amber-200 border border-amber-500/30 px-2 py-0.5 rounded font-bold">Guest Mode</span>
@@ -4678,7 +4678,7 @@
             <div class="glass p-4 rounded-2xl border border-white/10 space-y-3">
               <div class="flex items-center justify-between">
                 <div>
-                  <span class="reskin-label text-xs font-bold text-white">HDSFD Account &amp; School Connect</span>
+                  <span class="hdsfd-label text-xs font-bold text-white">HDSFD Account &amp; School Connect</span>
                   <p class="text-[10px] text-white/50"><svg class="hdsfd-icon"><use href="#i-graduation-cap"></use></svg> Sync tasks and calendar without Google — import school calendars and assignments</p>
                 </div>
                 <span id="school-status-badge" class="text-[9px] bg-amber-500/20 text-amber-200 border border-amber-500/30 px-2 py-0.5 rounded font-bold">Guest Mode</span>
@@ -4755,21 +4755,21 @@
       <!-- Bottom Floating Nav Bar (Home, Tasks, Notes, More) -->
       <nav class="fixed bottom-5 left-4 right-4 z-[60] pointer-events-none">
         <div class="hdsfd-tab-switch hdsfd-tab-switch--dock" id="hdsfd-liquid-nav" role="navigation" aria-label="Main navigation">
-          <span class="nav-lens" id="hdsfd-nav-lens" aria-hidden="true"></span>
+          <span class="hdsfd-tab-switch-lens" id="hdsfd-nav-lens" aria-hidden="true"></span>
           <button type="button" onclick="switchTab('focus')" class="hdsfd-tab-switch-btn is-active" data-tab="focus" aria-current="page">
-            <i data-lucide="home" class="nav-ico"></i>
+            <i data-lucide="home" class="hdsfd-icon"></i>
             <span>Home</span>
           </button>
           <button type="button" onclick="switchTab('tasks-notes')" class="hdsfd-tab-switch-btn" data-tab="tasks-notes">
-            <i data-lucide="check-square" class="nav-ico"></i>
+            <i data-lucide="check-square" class="hdsfd-icon"></i>
             <span>Tasks</span>
           </button>
           <button type="button" onclick="switchTab('notes')" class="hdsfd-tab-switch-btn" data-tab="notes">
-            <i data-lucide="file-text" class="nav-ico"></i>
+            <i data-lucide="file-text" class="hdsfd-icon"></i>
             <span>Notes</span>
           </button>
           <button type="button" onclick="switchTab('settings')" class="hdsfd-tab-switch-btn" data-tab="settings">
-            <i data-lucide="more-horizontal" class="nav-ico"></i>
+            <i data-lucide="more-horizontal" class="hdsfd-icon"></i>
             <span>More</span>
           </button>
         </div>
@@ -5133,16 +5133,19 @@
 
         <!-- Views -->
         <div class="music-tabs">
-          <button id="music-tab-home" type="button" class="music-tab is-active" onclick="musicSetView('home')">Home</button>
-          <button id="music-tab-saved" type="button" class="music-tab" onclick="musicSetView('saved')">Saved <span id="music-saved-count" class="opacity-60">0</span></button>
-          <button id="music-tab-queue" type="button" class="music-tab" onclick="musicSetView('queue')">Queue <span id="music-queue-count" class="opacity-60">0</span></button>
-          <button id="music-tab-recent" type="button" class="music-tab" onclick="musicSetView('recent')">Recent</button>
+          <div id="music-tab-switcher" class="hdsfd-tab-switch hdsfd-tab-switch--music" role="tablist" aria-label="Music views">
+            <span id="music-tab-lens" class="hdsfd-tab-switch-lens" aria-hidden="true"></span>
+            <button id="music-tab-home" type="button" role="tab" aria-selected="true" aria-controls="music-panel-home" class="hdsfd-tab-switch-btn is-active" onclick="musicSetView('home')">Home</button>
+            <button id="music-tab-saved" type="button" role="tab" aria-selected="false" aria-controls="music-panel-saved" class="hdsfd-tab-switch-btn" onclick="musicSetView('saved')">Saved <span id="music-saved-count" class="opacity-60">0</span></button>
+            <button id="music-tab-queue" type="button" role="tab" aria-selected="false" aria-controls="music-panel-queue" class="hdsfd-tab-switch-btn" onclick="musicSetView('queue')">Queue <span id="music-queue-count" class="opacity-60">0</span></button>
+            <button id="music-tab-recent" type="button" role="tab" aria-selected="false" aria-controls="music-panel-recent" class="hdsfd-tab-switch-btn" onclick="musicSetView('recent')">Recent</button>
+          </div>
           <span class="music-tabs-spacer"></span>
         </div>
 
         <!-- Panels -->
         <div id="music-panels" class="music-panels">
-          <div id="music-panel-home" class="music-panel music-scroll">
+          <div id="music-panel-home" class="music-panel music-scroll" role="tabpanel" aria-labelledby="music-tab-home">
             <div class="music-feed-head">
               <div class="min-w-0">
                 <div class="music-feed-title-row">
@@ -5158,7 +5161,7 @@
             <div id="music-feed-list" class="music-feed-grid"></div>
           </div>
 
-          <div id="music-panel-results" class="music-panel music-scroll hidden">
+          <div id="music-panel-results" class="music-panel music-scroll hidden" role="region" aria-label="Search results">
             <div class="music-results-head">
               <button type="button" class="music-back-btn" onclick="musicBackToHome()" aria-label="Back to Home">
                 <svg class="hdsfd-icon"><use href="#i-arrow-left"></use></svg><span>Home</span>
@@ -5168,7 +5171,7 @@
             <div id="music-results-list"></div>
           </div>
 
-          <div id="music-panel-saved" class="music-panel music-scroll hidden">
+          <div id="music-panel-saved" class="music-panel music-scroll hidden" role="tabpanel" aria-labelledby="music-tab-saved">
             <div class="music-feed-head">
               <div class="min-w-0">
                 <div class="music-feed-title-row">
@@ -5181,7 +5184,7 @@
             <div id="music-saved-list"></div>
           </div>
 
-          <div id="music-panel-queue" class="music-panel music-scroll hidden">
+          <div id="music-panel-queue" class="music-panel music-scroll hidden" role="tabpanel" aria-labelledby="music-tab-queue">
             <div class="music-queue-tools">
               <button id="music-radio-toggle" type="button" class="music-mini-toggle is-on" onclick="musicToggleRadio()" aria-pressed="true"><svg class="hdsfd-icon"><use href="#i-radio"></use></svg><span>Smart radio on</span></button>
               <button id="music-autoplay-toggle" type="button" class="music-mini-toggle is-on" onclick="musicToggleAutoplay()" aria-pressed="true"><svg class="hdsfd-icon"><use href="#i-play"></use></svg><span>Autoplay on</span></button>
@@ -5193,7 +5196,7 @@
             <div id="music-queue-list"></div>
           </div>
 
-          <div id="music-panel-recent" class="music-panel music-scroll hidden"><div id="music-recent-list"></div></div>
+          <div id="music-panel-recent" class="music-panel music-scroll hidden" role="tabpanel" aria-labelledby="music-tab-recent"><div id="music-recent-list"></div></div>
         </div>
 
         <!-- Now playing -->
@@ -5279,8 +5282,8 @@
     </div>
 
     <script src="vendor/katex/katex.min.js"></script>
-    <script src="app.js?v=8.2"></script>
-  <script src="hdsfd-ui.js?v=3"></script>
+    <script src="app.js?v=8.3"></script>
+  <script src="hdsfd-ui.js?v=4"></script>
   <script type="module" src="liquid-glass.js?v=3.1.4"></script>
   </body>
 </html>

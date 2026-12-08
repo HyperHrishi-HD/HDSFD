@@ -415,7 +415,7 @@
       });
     });
 
-    document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => setTimeout(broadcastVisibility, 260)));
+    document.querySelectorAll('#hdsfd-liquid-nav .hdsfd-tab-switch-btn').forEach(btn => btn.addEventListener('click', () => setTimeout(broadcastVisibility, 260)));
     setInterval(broadcastVisibility, 900);
   }
 
