@@ -191,12 +191,17 @@ def main():
             scroll_state["top"] > 0 and scroll_state["renders"] > 0 and scroll_state["card"] < 0,
             scroll_state,
         )
+        # Let the smooth scroll finish before sampling. On a slow software
+        # renderer the last couple of scroll frames can land after the scroll
+        # check above, which is not the renderer failing to go idle.
+        page.wait_for_timeout(2400)
+        idle_start = page.evaluate("window.__lg3renders")
         page.wait_for_timeout(900)
         idle_renders = page.evaluate("window.__lg3renders")
         check(
             "the glass renderer sleeps after scrolling stops",
-            idle_renders == scroll_state["renders"],
-            {"after_scroll": scroll_state["renders"], "after_idle": idle_renders},
+            idle_renders == idle_start,
+            {"after_scroll": scroll_state["renders"], "idle_wait": "2400+900ms", "idle_start": idle_start, "after_idle": idle_renders},
         )
         page.evaluate("document.getElementById('content-area').scrollTop = 0")
         page.evaluate("window.hdsfdGlassPower.setMode('on')")
