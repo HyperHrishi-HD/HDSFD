@@ -259,7 +259,6 @@
 
   let orbit = null;
   let orbitOpen = false;
-  let orbitMode = 'fixed';
 
   function buildOrbit() {
     if (orbit) return orbit;
@@ -270,18 +269,11 @@
 
     const fan = document.createElement('div');
     fan.className = 'hdsfd-orbit-fan';
-    const radius = 104;
     ORBIT_ACTIONS.forEach((action, index) => {
-      const angle = 180 - (index * (90 / Math.max(1, ORBIT_ACTIONS.length - 1)));
-      const rad = (angle * Math.PI) / 180;
-      const x = Math.cos(rad) * radius;
-      const y = -Math.sin(rad) * radius;
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'hdsfd-orbit-item';
       item.dataset.action = action.key;
-      item.style.setProperty('--x', x.toFixed(1) + 'px');
-      item.style.setProperty('--y', y.toFixed(1) + 'px');
       item.style.setProperty('--d', (index * 35) + 'ms');
       item.title = action.label;
       item.innerHTML = '<span class="hdsfd-orbit-glyph">' + icon(action.glyph) + '</span><span class="hdsfd-orbit-label">' + action.label + '</span>';
@@ -316,23 +308,43 @@
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && orbitOpen) closeOrbit();
     });
-    window.addEventListener('resize', () => { if (orbitMode === 'context') closeOrbit(); }, { passive: true });
+    window.addEventListener('resize', () => { if (orbitOpen) closeOrbit(); else broadcastVisibility(); }, { passive: true });
     return orbit;
   }
 
+  // The fixed trigger lives against the right edge. Fan the actions up and
+  // left so no item or its label can be clipped by the viewport. A context
+  // orbit on the left half of the screen fans the other way.
+  function applyOrbitFan(direction) {
+    if (!orbit) return;
+    const items = [...orbit.querySelectorAll('.hdsfd-orbit-item')];
+    const radius = 104;
+    const last = Math.max(1, items.length - 1);
+    items.forEach((item, index) => {
+      const t = index / last;
+      const angle = direction === 'right' ? t * 90 : 180 - t * 90;
+      const rad = (angle * Math.PI) / 180;
+      item.style.setProperty('--x', (Math.cos(rad) * radius).toFixed(1) + 'px');
+      item.style.setProperty('--y', (-Math.sin(rad) * radius).toFixed(1) + 'px');
+    });
+    orbit.dataset.fan = direction;
+  }
+
   function openOrbit(point) {
+    const active = document.querySelector('.tab-content.active');
+    if (active && (active.id === 'tab-notes' || (active.id === 'tab-tasks-notes' && window.innerWidth <= 767))) return;
     const el = buildOrbit();
     el.classList.remove('hidden');
     el.classList.add('is-open');
     el.querySelector('.hdsfd-orbit-trigger').setAttribute('aria-expanded', 'true');
     orbitOpen = true;
+    const direction = point && point.x < window.innerWidth / 2 ? 'right' : 'left';
+    applyOrbitFan(direction);
     if (point) {
-      orbitMode = 'context';
       el.dataset.mode = 'context';
       el.style.left = Math.max(16, Math.min(point.x, window.innerWidth - 220)) + 'px';
       el.style.top = Math.max(16, Math.min(point.y, window.innerHeight - 220)) + 'px';
     } else {
-      orbitMode = 'fixed';
       el.dataset.mode = 'fixed';
       el.style.left = '';
       el.style.top = '';
@@ -367,6 +379,15 @@
 
   function broadcastVisibility() {
     const el = buildOrbit();
+    const active = document.querySelector('.tab-content.active');
+    const forceHidden = !!active && (active.id === 'tab-notes' || (active.id === 'tab-tasks-notes' && window.innerWidth <= 767));
+    if (forceHidden) {
+      orbit.classList.remove('is-open', 'is-context-open');
+      orbit.querySelector('.hdsfd-orbit-trigger').setAttribute('aria-expanded', 'false');
+      orbitOpen = false;
+      el.classList.add('hidden');
+      return;
+    }
     if (orbitOpen) return;
     const empty = tabIsEmpty();
     el.classList.toggle('hidden', !empty);

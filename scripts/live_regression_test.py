@@ -397,6 +397,9 @@ def main():
             page.wait_for_timeout(700)
             readability_check(page, "1440px")
             page.set_viewport_size({"width": 390, "height": 844})
+            # The shop/toast checks above can leave the page scrolled past the
+            # focus panels; sample the same top-of-page glass the user sees.
+            page.evaluate("window.scrollTo(0,0); document.getElementById('content-area').scrollTop = 0")
             page.wait_for_timeout(900)
             focus_order = page.evaluate(
                 """() => [...document.querySelectorAll('#focus-panel-grid > div')]

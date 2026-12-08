@@ -175,14 +175,10 @@ export const VERT_SRC = `
       grad = gLen > 0.0001 ? (grad / gLen) : vec2(0.0);
 
       float interiorFade = 1.0 - smoothstep(0.65, 1.0, edgeDist);
-      float slope = 0.0;
-      if (u_type < 0.5) {
-        slope = pow(1.0 - edgeDist, 1.35) * interiorFade * 0.90;
-      } else if (u_type < 1.5) {
-        slope = pow(1.0 - edgeDist, 1.12) * interiorFade * 0.94;
-      } else {
-        slope = (1.0 - smoothstep(0.0, 0.85, edgeDist)) * interiorFade * 0.96;
-      }
+      // surface.type is only 0 (flat panel) or 1 (droplet).
+      float slope = u_type < 0.5
+        ? pow(1.0 - edgeDist, 1.35) * interiorFade * 0.90
+        : pow(1.0 - edgeDist, 1.12) * interiorFade * 0.94;
 
       vec3 N = normalize(vec3(grad * slope, sqrt(max(0.08, 1.0 - slope * slope))));
 
@@ -241,15 +237,15 @@ export const VERT_SRC = `
 
       vec3 L1 = normalize(u_lightDir);
       vec3 H1 = normalize(L1 + V);
-      vec3 L2 = normalize(vec3(-u_lightDir.x, -u_lightDir.y, u_lightDir.z * 0.75));
-      vec3 H2 = normalize(L2 + V);
+      // No counter-light: the old opposite-direction specular pooled into a
+      // bright depth ring in the bottom-left corner of every large panel.
+      // The single key light plus the rim is the whole surface model now.
 
       float effSpec = max(u_specular, u_minRim * 0.55);
       float effFresnel = max(u_fresnel, u_minRim);
 
-      float specPow = u_type > 1.5 ? 110.0 : (isDroplet > 0.5 ? 64.0 : 84.0);
+      float specPow = isDroplet > 0.5 ? 64.0 : 84.0;
       float spec1 = pow(max(dot(N, H1), 0.0), specPow) * 1.05 * effSpec;
-      float spec2 = pow(max(dot(N, H2), 0.0), 34.0) * 0.30 * effSpec;
 
       float NdotV = max(dot(N, V), 0.0);
       float fresnel = pow(1.0 - NdotV, 3.0) * effFresnel;
@@ -258,26 +254,25 @@ export const VERT_SRC = `
       float borderGlow = max(u_edgeBorder, u_minRim);
 
       if (u_type < 0.5) {
-        col += vec3(0.98, 0.99, 1.0) * fresnel * 0.55;
-        col += vec3(1.0) * (spec1 + spec2);
-        col += (u_lightMode > 0.5 ? vec3(0.15, 0.15, 0.18) : vec3(1.0)) * rimHairline * lightBias * borderGlow * 0.48;
+        // Panels keep their edge light in the outer millimetres of the bevel.
+        // Letting fresnel spread across the whole bevel smeared a pale crescent
+        // around the large rounded corners (worst on the tall Settings card).
+        float edgeFresnel = min(fresnel * pow(1.0 - edgeDist, 2.8), 0.085);
+        col += vec3(0.98, 0.99, 1.0) * edgeFresnel;
+        // A large surface shows the key light as a soft glint, not a hot
+        // crescent: at panel scale the rounded-corner normals align with H1
+        // over a wide arc, so the full-strength specular read as a white smear.
+        col += vec3(1.0) * (spec1 * 0.34);
+        col += (u_lightMode > 0.5 ? vec3(0.15, 0.15, 0.18) : vec3(1.0)) * rimHairline * lightBias * borderGlow * 0.42;
       } else if (isDroplet > 0.5) {
         float outerMeniscus = smoothstep(0.08, 0.0, abs(edgeDist - 0.06));
         float innerMeniscus = smoothstep(0.11, 0.0, abs(edgeDist - 0.26));
         col += vec3(1.0) * (outerMeniscus * 0.44 + innerMeniscus * 0.24) * effFresnel;
         col += vec3(0.96, 0.97, 1.0) * fresnel * 0.50;
-        col += vec3(1.0) * (spec1 * 1.20 + spec2 * 0.50);
+        col += vec3(1.0) * (spec1 * 1.20);
         col += (u_lightMode > 0.5 ? vec3(0.16, 0.16, 0.20) : vec3(1.0)) * rimHairline * lightBias * borderGlow * 0.55;
         float causticArc = pow(max(dot(N, normalize(vec3(-L1.xy, 0.45))), 0.0), 6.0) * (1.0 - edgeDist);
         col += mix(vec3(1.0), u_tint, 0.25) * causticArc * 0.28 * u_caustic;
-      } else {
-        float chamferRidge = smoothstep(0.09, 0.0, abs(edgeDist - 0.78));
-        float outerBevel = smoothstep(0.08, 0.0, abs(edgeDist - 0.06));
-        float glintSweep = exp(-pow((p.x * 0.75 + p.y * 0.55 - u_tilt.x * 0.6 - u_tilt.y * 0.35) * 5.0, 2.0));
-        col += mix(vec3(1.0), u_tint, 0.35) * glintSweep * (0.24 + 0.18 * u_hover) * effSpec;
-        col += mix(u_tint, vec3(1.0), 0.55) * fresnel * 0.60;
-        col += vec3(1.0) * (chamferRidge * 0.28 + outerBevel * 0.34) * borderGlow;
-        col += vec3(1.0, 0.96, 0.97) * (spec1 * 1.12 + spec2 * 0.44);
       }
 
       col = clamp(col, 0.0, 1.0);

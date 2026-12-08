@@ -867,7 +867,9 @@ function renderDirectGTasks() {
           </div>
 
           <div class="flex items-start gap-2.5 overflow-hidden flex-1">
-            <input type="checkbox" ${t.completed ? 'checked' : ''} onchange="toggleTaskState('${t.id}')" class="hdsfd-task-checkbox w-4 h-4 mt-0.5 accent-purple-400 cursor-pointer flex-shrink-0">
+            <label class="hdsfd-task-check-hit">
+              <input type="checkbox" ${t.completed ? 'checked' : ''} onchange="toggleTaskState('${t.id}')" aria-label="${t.completed ? 'Mark ' + escapeHtml(t.title) + ' incomplete' : 'Mark ' + escapeHtml(t.title) + ' complete'}" class="hdsfd-task-checkbox w-4 h-4 accent-purple-400 cursor-pointer flex-shrink-0">
+            </label>
             
             <div class="flex flex-col truncate flex-1 text-left">
               <span class="text-xs ${t.completed ? 'line-through text-white/40' : 'text-white font-semibold'} truncate">${t.title}</span>
@@ -918,7 +920,7 @@ function renderDirectGTasks() {
               <div class="ml-5 pl-3 border-l-2 border-purple-500/30 space-y-1.5 max-h-36 overflow-y-auto pr-1">
                 ${subtasks.map((st, sIdx) => `
                   <div class="flex items-center justify-between gap-2 text-[11px] group">
-                    <label class="flex items-center gap-2 overflow-hidden flex-1 cursor-pointer">
+                    <label class="hdsfd-subtask-hit flex items-center gap-2 overflow-hidden flex-1 cursor-pointer">
                       <input type="checkbox" ${st.completed ? 'checked' : ''} onchange="toggleSubtaskState('${t.id}', ${sIdx})" class="w-3 h-3 accent-purple-400 cursor-pointer flex-shrink-0">
                       <span class="${st.completed ? 'line-through text-white/30' : 'text-white/80'} truncate">${st.title}</span>
                     </label>
@@ -1792,29 +1794,149 @@ function switchTab2Subview(view) {
   const schedBtn = document.getElementById('tab2-subtab-sched-btn');
   const addBtn = document.getElementById('schedule-add-btn');
 
+  const setSubviewState = (btn, selected) => {
+    if (!btn) return;
+    btn.classList.toggle('is-active', selected);
+    btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+    btn.tabIndex = selected ? 0 : -1;
+  };
+
   if (view === 'schedule') {
     if (calView) calView.classList.add('hidden');
     if (schedView) schedView.classList.remove('hidden');
-    if (calBtn) {
-      calBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold text-white/50 hover:text-white transition-all flex items-center gap-1.5';
-    }
-    if (schedBtn) {
-      schedBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-purple-500/30 text-purple-200 border border-purple-500/40 transition-all flex items-center gap-1.5';
-    }
+    setSubviewState(calBtn, false);
+    setSubviewState(schedBtn, true);
     if (addBtn) addBtn.classList.remove('hidden');
     renderScheduleGrid();
   } else {
     if (calView) calView.classList.remove('hidden');
     if (schedView) schedView.classList.add('hidden');
-    if (calBtn) {
-      calBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-purple-500/30 text-purple-200 border border-purple-500/40 transition-all flex items-center gap-1.5';
-    }
-    if (schedBtn) {
-      schedBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold text-white/50 hover:text-white transition-all flex items-center gap-1.5';
-    }
+    setSubviewState(calBtn, true);
+    setSubviewState(schedBtn, false);
     if (addBtn) addBtn.classList.add('hidden');
     renderDarkCalendarGrid();
   }
+  initTab2SwitcherLens();
+  moveTab2Lens(false);
+  // Switching Calendar/Schedule can add header actions, which may move the
+  // buttons after the first layout pass. Settle on their final geometry once
+  // the lens spring has finished so it never ends up inset on a phone.
+  clearTimeout(window._tab2LensSettleTimer);
+  window._tab2LensSettleTimer = setTimeout(() => moveTab2Lens(true), 520);
+}
+
+// The Calendar / Schedule control uses the same lens as the dock and the focus
+// presets. Keeping the lens placement here (rather than in the marketplace
+// switch) means the rail can be reused anywhere a two-state tab switcher fits.
+function moveTab2Lens(suppressMotion) {
+  const bar = document.getElementById('tab2-subtab-switcher');
+  const lens = document.getElementById('tab2-subtab-lens');
+  if (!bar || !lens) return;
+  const active = bar.querySelector('.hdsfd-tab-switch-btn.is-active');
+  if (!active) {
+    lens.style.opacity = '0';
+    return;
+  }
+  const buttons = Array.from(bar.querySelectorAll('.hdsfd-tab-switch-btn'));
+  const rect = active.getBoundingClientRect();
+  const barRect = bar.getBoundingClientRect();
+  if (!rect.width || !barRect.width) {
+    lens.style.opacity = '0';
+    return;
+  }
+  const index = buttons.indexOf(active);
+  const previous = bar.dataset.lensIndex === undefined || bar.dataset.lensIndex === ''
+    ? null
+    : Number(bar.dataset.lensIndex);
+  const borderLeft = parseFloat(getComputedStyle(bar).borderLeftWidth) || 0;
+
+  if (!suppressMotion) {
+    clearTimeout(bar._lensInitTimer);
+    bar.classList.remove('is-lens-init');
+  }
+  if (suppressMotion) {
+    bar.classList.add('is-lens-init');
+    lens.classList.remove('is-morphing');
+  }
+  lens.style.opacity = '1';
+  lens.style.width = `${rect.width.toFixed(2)}px`;
+  lens.style.transform = `translate3d(${(rect.left - barRect.left - borderLeft).toFixed(2)}px, 0, 0)`;
+
+  if (!suppressMotion && previous !== null && previous !== index) {
+    lens.style.transformOrigin = index > previous ? 'left center' : 'right center';
+    lens.classList.remove('is-morphing');
+    void lens.offsetWidth;
+    lens.classList.add('is-morphing');
+  }
+  bar.dataset.lensIndex = String(index);
+
+  if (suppressMotion) {
+    clearTimeout(bar._lensInitTimer);
+    bar._lensInitTimer = setTimeout(() => bar.classList.remove('is-lens-init'), 80);
+  }
+}
+
+function initTab2SwitcherLens() {
+  const bar = document.getElementById('tab2-subtab-switcher');
+  if (!bar) return;
+  if (bar.dataset.lensBound !== '1') {
+    bar.dataset.lensBound = '1';
+    const lens = document.getElementById('tab2-subtab-lens');
+    if (lens) lens.addEventListener('animationend', () => lens.classList.remove('is-morphing'));
+
+    const settle = () => moveTab2Lens(true);
+    window.addEventListener('resize', settle, { passive: true });
+    window.addEventListener('orientationchange', settle, { passive: true });
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', settle, { passive: true });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle).catch(() => {});
+    if (window.ResizeObserver) {
+      try {
+        const resizeObserver = new ResizeObserver(settle);
+        resizeObserver.observe(bar);
+        bar.querySelectorAll('.hdsfd-tab-switch-btn').forEach(btn => resizeObserver.observe(btn));
+      } catch (e) { /* older engines */ }
+    }
+
+    // Roving tab focus, matching the WAI-ARIA tab pattern.
+    bar.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      const buttons = Array.from(bar.querySelectorAll('.hdsfd-tab-switch-btn'));
+      const current = buttons.indexOf(document.activeElement);
+      if (current < 0 || !buttons.length) return;
+      event.preventDefault();
+      // The app-wide hotkey handler listens for ArrowLeft/Right on document;
+      // without this it would also switch the main tab out from under the tabs.
+      event.stopPropagation();
+      const next = event.key === 'Home' ? 0
+        : event.key === 'End' ? buttons.length - 1
+        : (current + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next].focus();
+      switchTab2Subview(next === 0 ? 'calendar' : 'schedule');
+    });
+  }
+
+  // Normalise the initial buttons without moving the lens; switchTab2Subview
+  // performs the animated move immediately after this returns.
+  const calBtn = document.getElementById('tab2-subtab-cal-btn');
+  const schedBtn = document.getElementById('tab2-subtab-sched-btn');
+  const schedule = currentTab2Subview === 'schedule';
+  if (calBtn) {
+    calBtn.classList.toggle('is-active', !schedule);
+    calBtn.setAttribute('aria-selected', schedule ? 'false' : 'true');
+    calBtn.tabIndex = schedule ? -1 : 0;
+  }
+  if (schedBtn) {
+    schedBtn.classList.toggle('is-active', schedule);
+    schedBtn.setAttribute('aria-selected', schedule ? 'true' : 'false');
+    schedBtn.tabIndex = schedule ? 0 : -1;
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => { initTab2SwitcherLens(); moveTab2Lens(true); });
+} else {
+  initTab2SwitcherLens();
+  moveTab2Lens(true);
 }
 
 function filterScheduleDay(day) {
@@ -2451,6 +2573,7 @@ function setSelectedPostItColor(color) {
   ['yellow', 'pink', 'blue', 'green', 'purple'].forEach(c => {
     const btn = document.getElementById(`color-btn-${c}`);
     if (btn) {
+      btn.setAttribute('aria-pressed', c === color ? 'true' : 'false');
       if (c === color) btn.className = `w-5 h-5 rounded-full bg-${c === 'yellow' ? 'yellow-300' : c === 'pink' ? 'pink-300' : c === 'blue' ? 'sky-300' : c === 'green' ? 'emerald-300' : 'purple-300'} ring-2 ring-white transition-all scale-110`;
       else btn.className = `w-5 h-5 rounded-full bg-${c === 'yellow' ? 'yellow-300' : c === 'pink' ? 'pink-300' : c === 'blue' ? 'sky-300' : c === 'green' ? 'emerald-300' : 'purple-300'} hover:opacity-80 transition-all`;
     }
@@ -2542,16 +2665,17 @@ function renderPhysicsPostIts() {
         data-id="${note.id}"
         onpointerdown="initNotePhysicsDrag('${note.id}', event)"
       >
-        <!-- Top Tape Strip (Clean Physical Grab Handle) -->
-        <div class="note-tape" title="Hold & drag to lift note across any tab"></div>
+        <!-- Top Centre Grip: the textarea covers the paper, so this is the
+             only place a pointer can start a note drag. -->
+        <div class="note-tape" title="Drag to move this note" aria-hidden="true"></div>
 
         <!-- Top Left Corner: Mode Toggle -->
-        <button type="button" onclick="toggleNoteDrawMode('${note.id}', event)" class="note-corner-btn-left" title="${isDrawMode ? 'Switch to Typing' : 'Switch to Drawing'}">
+        <button type="button" onclick="toggleNoteDrawMode('${note.id}', event)" class="note-corner-btn-left" title="${isDrawMode ? 'Switch to Typing' : 'Switch to Drawing'}" aria-label="${isDrawMode ? 'Switch to typing mode' : 'Switch to drawing mode'}">
           <span class="${isDrawMode ? 'text-purple-950 font-bold scale-110' : 'text-black/60'}">${hdsfdIcon(isDrawMode ? 'pencil' : 'pen-line')}</span>
         </button>
 
         <!-- Top Right Corner: Delete (custom in-app modal) -->
-        <button type="button" onclick="openDeleteNoteModal('${note.id}', event)" class="note-corner-btn-right" title="Delete Sticky Note">
+        <button type="button" onclick="openDeleteNoteModal('${note.id}', event)" class="note-corner-btn-right" title="Delete Sticky Note" aria-label="Delete sticky note">
           ${hdsfdIcon('x')}
         </button>
 
@@ -2577,6 +2701,7 @@ function renderPhysicsPostIts() {
           placeholder="${isDrawMode ? '' : 'Click to write...'}" 
           class="note-textarea ${isDrawMode ? 'pointer-events-none opacity-75' : 'pointer-events-auto'}"
           style="font-size: ${fontSize}px; line-height: ${lineHeight}px;"
+          aria-label="Sticky note text"
           oninput="debounceUpdateNoteText('${note.id}', this.value)"
         >${note.content || ''}</textarea>
 
@@ -2614,7 +2739,6 @@ function renderPhysicsPostIts() {
           <div class="sticky-pad-sheet sticky-pad-sheet-b"></div>
           <div class="sticky-pad-sheet sticky-pad-sheet-c"></div>
           <div class="sticky-pad-face">
-            <div class="sticky-pad-tape"></div>
             <span class="sticky-pad-curl" aria-hidden="true"></span>
           </div>
         </div>
@@ -3238,13 +3362,16 @@ function moveLiquidNavLens(suppressMotion) {
   const navRect = nav.getBoundingClientRect();
   const rect = active.getBoundingClientRect();
   if (!rect.width) return;
+  // The rail has a hairline border; absolutely positioned children start at
+  // its padding box, so the border width must come out of the offset.
+  const borderLeft = parseFloat(getComputedStyle(nav).borderLeftWidth) || 0;
 
   const index = Array.prototype.indexOf.call(nav.querySelectorAll('.nav-btn'), active);
   const previous = nav.dataset.lensIndex === undefined ? null : Number(nav.dataset.lensIndex);
 
   if (suppressMotion) nav.classList.add('is-lens-init');
   lens.style.width = `${rect.width.toFixed(2)}px`;
-  lens.style.transform = `translate3d(${(rect.left - navRect.left).toFixed(2)}px, 0, 0)`;
+  lens.style.transform = `translate3d(${(rect.left - navRect.left - borderLeft).toFixed(2)}px, 0, 0)`;
 
   if (!suppressMotion && previous !== null && previous !== index) {
     lens.style.transformOrigin = index > previous ? 'left center' : 'right center';
@@ -3390,6 +3517,12 @@ function switchTab(tab) {
   if (tab === 'focus') {
     moveFocusPresetLens(true);
     setTimeout(() => moveFocusPresetLens(true), 60);
+  }
+  if (tab === 'tasks-notes') {
+    // The split is display:none while another tab is active; its ResizeObserver
+    // settles the Calendar/Schedule lens once it has a real width.
+    requestAnimationFrame(() => moveTab2Lens(true));
+    setTimeout(() => moveTab2Lens(true), 220);
   }
 }
 
@@ -4127,6 +4260,8 @@ function updateAIContextOffBadge() {
   if (!badge) return;
   badge.innerHTML = `${hdsfdIcon('shield')} context off`;
   badge.title = 'Workspace context sharing is off — Gemini gets no personal data and cannot run app commands';
+  badge.setAttribute('role', 'status');
+  badge.setAttribute('aria-label', 'AI workspace context is off');
   badge.dataset.context = 'off';
 }
 
@@ -4147,6 +4282,8 @@ function updateAIContextBadge(context) {
   ];
   badge.innerHTML = `${hdsfdIcon('list-todo')} Context`;
   badge.title = `Live workspace context: ${parts.join(' · ')}`;
+  badge.setAttribute('role', 'status');
+  badge.setAttribute('aria-label', badge.title);
 }
 
 // ===== AI TIERS: Puter Pro (opt-in) -> Google key pool -> WebLLM =====
@@ -8813,14 +8950,14 @@ function setTheme(theme) {
   let normalized = theme.toLowerCase().trim();
   if (normalized === 'cyberpunk') normalized = 'cyber';
   
-  const validThemes = ['midnight', 'obsidian', 'cyber', 'ocean', 'sunset', 'forest', 'aurora', 'rose'];
+  const validThemes = ['midnight', 'obsidian', 'cyber', 'ocean', 'sunset', 'forest', 'aurora', 'rose', 'daylight'];
   if (!validThemes.includes(normalized)) {
     normalized = 'midnight';
   }
 
   // Theme Locking for Non-Signed-In Users. A password account unlocks the
   // same themes as a Google account; only the signed-out state is locked.
-  if (normalized !== 'midnight' && !hdsfdAccountActive() && !localStorage.getItem('hdsfd_theme_unlocked_override')) {
+  if (normalized !== 'midnight' && normalized !== 'daylight' && !hdsfdAccountActive() && !localStorage.getItem('hdsfd_theme_unlocked_override')) {
  showInAppNotification(' Sign in with Google or your HDSFD username to unlock all 8 fluid gradient themes + get 200 Free Coins!');
     return;
   }
@@ -8830,6 +8967,7 @@ function setTheme(theme) {
     validThemes.forEach(t => app.classList.remove(`theme-${t}`));
     app.classList.remove('theme-cyberpunk');
     app.classList.add(`theme-${normalized}`);
+    document.body.classList.toggle('theme-daylight', normalized === 'daylight');
   }
   
   localStorage.setItem('hdsfd_theme', normalized);

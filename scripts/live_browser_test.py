@@ -684,6 +684,12 @@ def main():
             }"""
         )
         page.wait_for_timeout(700)
+        # Earlier checks can leave the document scrolled; a touch probe outside
+        # the board would hit the dock instead of a note.
+        page.evaluate("window.scrollTo(0,0); document.getElementById('content-area').scrollTop = 0; document.querySelector('#notes-canvas-arena > div').scrollTop = 160")
+        page.wait_for_timeout(250)
+        # The first seeded note starts below the short phone board viewport;
+        # scroll the board just enough that its centre is a real touch target.
         note_box = page.locator("#note-card-qa_note_0").bounding_box()
         arena_before = page.evaluate("document.querySelector('#notes-canvas-arena > div').scrollTop")
         if note_box:
@@ -704,6 +710,49 @@ def main():
             "390px: a touch gesture starting on a note scrolls the board",
             bool(note_box) and seeded >= 8 and arena_after > arena_before + 20,
             {"notes": seeded, "before": arena_before, "after": arena_after},
+        )
+        context.close()
+
+        # ---------- note grip drag (desktop pointer) ----------
+        context = healthy(browser.new_context(
+            viewport={"width": 1280, "height": 900}, device_scale_factor=1, service_workers="block"
+        ))
+        context.add_init_script(
+            f"""localStorage.setItem('hdsfd_auth_token', {token!r});
+                localStorage.setItem('hdsfd_auth_user', {username!r});
+                localStorage.setItem('hdsfd_auth_expires', {expires!r});"""
+        )
+        page = context.new_page()
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(3500)
+        page.evaluate("switchTab('notes')")
+        page.wait_for_timeout(900)
+        page.evaluate("addPhysicsPostIt()")
+        page.wait_for_timeout(1200)
+        grip_box = page.locator(".phys-post-it .note-tape").first.bounding_box()
+        note_before = page.locator(".phys-post-it").first.bounding_box()
+        if grip_box and note_before:
+            gx = grip_box["x"] + grip_box["width"] / 2
+            gy = grip_box["y"] + grip_box["height"] / 2
+            page.mouse.move(gx, gy)
+            page.mouse.down()
+            page.wait_for_timeout(80)
+            page.mouse.move(gx + 170, gy + 70, steps=7)
+            page.wait_for_timeout(180)
+            drag_state = page.evaluate(
+                """() => { const n = document.querySelector('.phys-post-it'); const r = n.getBoundingClientRect();
+                    return {dragging: n.classList.contains('is-dragging'), pos: getComputedStyle(n).position, x: r.x, y: r.y}; }"""
+            )
+            page.mouse.up()
+            page.wait_for_timeout(600)
+        else:
+            drag_state = None
+        check(
+            "a real pointer drag from the sticky-note grip moves the note",
+            bool(grip_box and note_before and drag_state)
+            and drag_state["dragging"] and drag_state["pos"] == "fixed"
+            and abs(drag_state["x"] - note_before["x"]) + abs(drag_state["y"] - note_before["y"]) > 30,
+            {"grip": grip_box, "before": note_before, "during": drag_state},
         )
         context.close()
 

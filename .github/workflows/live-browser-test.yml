@@ -19,3 +19,4 @@ jobs:
           python scripts/live_browser_test.py
           python scripts/live_mission_sweep.py
           python scripts/live_regression_test.py
+          python scripts/live_matrix_test.py
